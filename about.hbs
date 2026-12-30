@@ -1,0 +1,14 @@
+Besuch contains the libraries below. Besuch itself has its own LICENSE file.
+Apps built with Besuch contain some of them too.
+
+{{#each licenses}}
+-------------------------------------------------------------------------------
+{{{name}}} ({{id}})
+-------------------------------------------------------------------------------
+{{#each used_by}}
+{{crate.name}} {{crate.version}}{{#if crate.repository}}  {{{crate.repository}}}{{/if}}
+{{/each}}
+
+{{{text}}}
+
+{{/each}}

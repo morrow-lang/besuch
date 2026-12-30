@@ -1,0 +1,53 @@
+"""
+Reproducible Linux verification for Besuch.
+"""
+type BesuchCi {
+  pub source: Directory! @defaultPath("/") @ignorePatterns([
+    "*",
+    "!Cargo.toml",
+    "!Cargo.lock",
+    "!rust-toolchain.toml",
+    "!clippy.toml",
+    "!build.rs",
+    "!src",
+    "!tests",
+    "!examples",
+    "!assets",
+    "!website",
+    "website/node_modules",
+    "website/dist",
+    "website/.wrangler",
+  ])
+
+  """
+  Run formatting, strict lints, tests and the website checks.
+  """
+  pub ci: String! {
+    rust + site
+  }
+
+  pub rust: String! {
+    container
+      .from("rust:1.100.1-slim-trixie")
+      .withExec(["rustup", "component", "add", "rustfmt", "clippy"])
+      .withExec(["sh", "-c", "apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*"])
+      .withWorkdir("/src")
+      .withDirectory("/src", source)
+      .withMountedCache("/usr/local/cargo/registry", cacheVolume("besuch-cargo-registry"))
+      .withMountedCache("/src/target", cacheVolume("besuch-rust-1.100.1-target"), sharing: CacheSharingMode.LOCKED)
+      .withExec(["cargo", "fmt", "--check"])
+      .withExec(["cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"])
+      .withExec(["cargo", "test", "--locked"])
+      .stdout
+  }
+
+  pub site: String! {
+    container
+      .from("node:24-slim")
+      .withWorkdir("/src")
+      .withDirectory("/src", source)
+      .withExec(["node", "website/build.mjs"])
+      .withExec(["sh", "-c", "node --test website/*.test.mjs"])
+      .stdout
+  }
+}

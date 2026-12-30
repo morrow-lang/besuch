@@ -7,9 +7,11 @@ use std::fmt::Write as _;
 
 use unicode_width::UnicodeWidthStr as _;
 
+use crate::clock::spoken;
 use crate::danger::{Danger, LEVELS, Level};
 use crate::permissions::{Kind, Rule};
 use crate::review::{Review, Row};
+use crate::runs::Cost;
 use crate::text::{clip, field, plain};
 use crate::theme::{Role, Theme};
 
@@ -20,7 +22,7 @@ const WIDE: usize = 64;
 const PROSE: usize = 72;
 
 /// Characters that a terminal without UTF-8 cannot show, with their replacements.
-const ASCII: [(&str, &str); 9] = [
+const ASCII: [(&str, &str); 10] = [
     ("↑↓", "Up Down"),
     ("›", ">"),
     ("■", "#"),
@@ -30,6 +32,7 @@ const ASCII: [(&str, &str); 9] = [
     ("”", "\""),
     ("’", "'"),
     ("…", "..."),
+    ("▏", "_"),
 ];
 
 /// How to draw: colors, width and character set.
@@ -96,20 +99,14 @@ impl Line {
 
 impl Screen {
     pub fn new(theme: Theme, width: u16) -> Self {
-        let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
-            .iter()
-            .filter_map(|name| std::env::var(name).ok())
-            .find(|value| !value.is_empty())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
         Self {
             theme,
             width: usize::from(width).clamp(MIN_WIDTH, MAX_WIDTH),
-            unicode: cfg!(windows) || locale.contains("utf-8") || locale.contains("utf8"),
+            unicode: crate::text::has_unicode(),
         }
     }
 
-    fn glyphs(self, text: &str) -> String {
+    pub fn glyphs(self, text: &str) -> String {
         if self.unicode {
             return text.to_owned();
         }
@@ -180,7 +177,22 @@ impl Screen {
             lines.push(String::new());
         }
         lines.extend(self.verdict(&review.danger()));
+        if let Some(time) = &review.time {
+            lines.extend(self.time(time));
+        }
         lines
+    }
+
+    fn time(self, time: &str) -> Vec<String> {
+        if self.is_wide() {
+            let label = self.line().at(10).paint(Role::Ink, "Time");
+            return self.hanging(label, 23, time);
+        }
+        let left = self.left();
+        wrap(&format!("Time: {time}"), self.room(left))
+            .iter()
+            .map(|part| self.line().at(left).put(part).end())
+            .collect()
     }
 
     fn heading(self, heading: Heading, review: &Review) -> Vec<String> {
@@ -459,6 +471,31 @@ impl Screen {
             .paint(level_role(danger.level), title(danger.level))
             .paint(Role::Detail, "  ·  ")
             .put(&danger.reason)
+            .end()
+    }
+
+    /// What a run cost. The share of the work limit tells an author how much room is left.
+    pub fn stats(self, cost: &Cost, limit: u64) -> String {
+        let tenths = cost
+            .fuel
+            .saturating_mul(1000)
+            .checked_div(limit)
+            .unwrap_or(0);
+        let share = match tenths {
+            0 => String::from("under 0.1%"),
+            1..100 => format!("{}.{}%", tenths / 10, tenths % 10),
+            _ => format!("{}%", tenths / 10),
+        };
+        let memory = usize::try_from(cost.memory.div_ceil(1000)).unwrap_or(usize::MAX);
+        self.line()
+            .at(self.left())
+            .paint(Role::Ink, "Took")
+            .put(" ")
+            .put(&spoken(cost.time))
+            .paint(Role::Detail, "  ·  ")
+            .put(&format!("{share} of the work limit"))
+            .paint(Role::Detail, "  ·  ")
+            .put(&format!("{} KB memory", thousands(memory)))
             .end()
     }
 
@@ -742,6 +779,7 @@ mod tests {
         Review {
             rows,
             place: Place::default(),
+            time: None,
         }
     }
 

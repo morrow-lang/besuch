@@ -76,6 +76,16 @@ The rating looks only at what the script could reach. It ignores what the author
 | High | Starts another program such as `git` | Type `run` |
 | Critical | Could take over your account, for example through shell settings | Type `run` |
 
+### How long it takes
+
+Besuch measures every successful run on your computer. `besuch show` and the question before a run tell you the usual time once there is one. If a run takes three times as long as the slowest one before, and at least two seconds longer, you get a note:
+
+```text
+  Note  Still running after 12 s. It usually takes 1.1 s. Press Ctrl+C to stop it.
+```
+
+This starts after three runs. Time spent waiting for your answer does not count. `besuch run --stats` prints the time, the memory and how much of the work limit a run used, which helps when you write a script.
+
 ### Without questions
 
 In scripts and CI there is nobody to ask. Set the permissions on the command line:
@@ -85,6 +95,8 @@ besuch run --accept low --block "exec git" report.mr README.md
 ```
 
 `--accept` takes the highest level you want to run without a question. If the script is more dangerous, Besuch prints its permissions and exits with code 2.
+
+`besuch show --json report.mr README.md` prints the permissions, the danger and the usual time for another program or a coding agent.
 
 ## Write your own script
 
@@ -116,7 +128,44 @@ Use `optional` for parts the script can work without. If someone switches a part
 
 `*` in place of a path or name means all of them. Besuch works out what the code can reach, including helper functions and imported files, and refuses a script that can do more than it lists.
 
-The `ui` module draws tables, progress and help screens that fit the terminal's width and colors. See [`examples/report.mr`](examples/report.mr) for a complete script and [`src/ui.mr`](src/ui.mr) for everything in the module.
+### Make it look good
+
+The `ui` module has the parts of a good command line tool. They fit the terminal's width and colors, and turn into plain text in a pipe.
+
+<p align="center"><img src="assets/kit.png" alt="Blocks of the ui module: a table with sparklines, a bar chart, a list of steps, two panels side by side with a file tree and a list, and a colored diff." width="860"></p>
+
+| Kind | Functions |
+| --- | --- |
+| Text blocks | `heading` `paragraph` `bullets` `facts` `table` `tree` `steps` `chart` `sparkline` `bar` `changes` `notice` `overview` |
+| Layout | `panel` `beside` `measure` `fit` |
+| Text styles | `strong` `quiet` `accent` `paint` |
+| Questions | `choose` `choose_many` `confirm` `ask` |
+| Live screens | `draw` `key` `menu` `tabs` `keys` `status` |
+
+```morrow
+let branches = ["main", "feature/kit", "fix/license"]
+if let Some(at) = ui.choose("Which branch?", branches) {
+    sys.println(branches[at])
+}
+```
+
+Questions and keys need `// allow: stdin`. Besuch draws the questions itself and gives the script only the answer. They go to standard error, so the script's output can still go into a pipe. When nobody is there to answer, a question returns `None`.
+
+A live screen draws a frame, waits for a key and draws the next frame:
+
+```morrow
+while true {
+    ui.draw(ui.panel("Files", ui.menu(names, active, 10)))
+    match ui.key(-1).unwrap_or("nobody") {
+        "up" => { active = (active - 1).max(0) }
+        "down" => { active = (active + 1).min(names.len() - 1) }
+        "q" | "nobody" => { break }
+        _ => {}
+    }
+}
+```
+
+Run [`examples/gallery.mr`](examples/gallery.mr) to see every block and [`examples/browse.mr`](examples/browse.mr) for a file browser. [`examples/report.mr`](examples/report.mr) is a complete small tool. [`src/ui.mr`](src/ui.mr) explains every function.
 
 ## Turn a script into an app
 
@@ -132,7 +181,8 @@ The app is one file of about 0.8 MB on Linux. It has the permissions listed in t
 - Besuch shows what a script could do. A script can still misuse the access you give it.
 - A program that a script starts can do anything you can do. That is why it rates high.
 - Scripts have no network access yet.
-- A script stops after about 5 seconds of pure calculation, or when it uses 256 MB of memory.
+- A script stops after about 3 seconds of pure calculation on a fast laptop, or when it uses 256 MB of memory. A live screen gets a new allowance after each wait for a key.
+- Besuch cannot tell how long a script takes before its first run, because that depends on your files and on the programs it starts.
 - Running a script from GitHub needs a connection each time. GitHub allows 60 lookups an hour without an account.
 - The connection to GitHub uses TLS without post-quantum key exchange for now.
 - There is no Windows version yet.

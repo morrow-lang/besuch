@@ -16,21 +16,25 @@ pub struct Approval {
     pub decision: Decision,
 }
 
+/// Besuch's folder in `$XDG_DATA_HOME`, or in `~/.local/share`.
+pub fn data_folder() -> Result<PathBuf, String> {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| std::env::home_dir().map(|home| home.join(".local/share")))
+        .map(|data| data.join(crate::NAME))
+        .ok_or_else(|| String::from("cannot find your home folder"))
+}
+
 #[derive(Debug)]
 pub struct Approvals {
     folder: PathBuf,
 }
 
 impl Approvals {
-    /// Use `$XDG_DATA_HOME`, or `~/.local/share`.
     pub fn open() -> Result<Self, String> {
-        let data = std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .or_else(|| std::env::home_dir().map(|home| home.join(".local/share")))
-            .ok_or("cannot find your home folder")?;
         Ok(Self {
-            folder: data.join(crate::NAME).join("approvals"),
+            folder: data_folder()?.join("approvals"),
         })
     }
 

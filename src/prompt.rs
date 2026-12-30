@@ -4,22 +4,12 @@
 //! Nothing of the script has run while this is on the screen.
 
 use std::io::{self, BufRead, IsTerminal as _, Write as _};
-use std::time::Duration;
 
-use crossterm::cursor::{Hide, MoveToColumn, MoveUp, Show};
-use crossterm::event::{
-    DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind, KeyModifiers, poll,
-    read,
-};
-use crossterm::terminal::{
-    BeginSynchronizedUpdate, Clear, ClearType, EndSynchronizedUpdate, disable_raw_mode,
-    enable_raw_mode, size,
-};
-use crossterm::{execute, queue};
-use unicode_width::UnicodeWidthStr as _;
+use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, read};
+use crossterm::terminal::{disable_raw_mode, enable_raw_mode, size};
 
+use crate::live::{RawMode, discard_input, redraw};
 use crate::review::Review;
-use crate::text::without_styles;
 use crate::theme::Theme;
 use crate::view::{Heading, Screen, joined, needs_word};
 
@@ -112,25 +102,6 @@ impl Prompt<'_> {
     }
 }
 
-/// Raw keyboard input, undone on every way out.
-struct RawMode;
-
-impl RawMode {
-    fn start() -> io::Result<Self> {
-        enable_raw_mode()?;
-        let mode = Self;
-        execute!(io::stderr(), EnableBracketedPaste, Hide)?;
-        Ok(mode)
-    }
-}
-
-impl Drop for RawMode {
-    fn drop(&mut self) {
-        let _ = execute!(io::stderr(), DisableBracketedPaste, Show);
-        let _ = disable_raw_mode();
-    }
-}
-
 /// Let the person switch permissions in `review` and decide. Returns `None` when there is no
 /// terminal to ask on.
 pub fn ask(theme: Theme, heading: Heading, review: &mut Review) -> Option<Answer> {
@@ -164,13 +135,6 @@ pub fn ask(theme: Theme, heading: Heading, review: &mut Review) -> Option<Answer
     Some(transcript(theme, heading, prompt.review, input, |text| {
         let _ = io::stderr().write_all(text.as_bytes());
     }))
-}
-
-fn discard_input() -> io::Result<()> {
-    while poll(Duration::ZERO)? {
-        read()?;
-    }
-    Ok(())
 }
 
 fn live(theme: Theme, heading: Heading, prompt: &mut Prompt) -> io::Result<Option<Answer>> {
@@ -210,30 +174,6 @@ fn live(theme: Theme, heading: Heading, prompt: &mut Prompt) -> io::Result<Optio
     }
 }
 
-/// Replace the lines drawn before with `lines`. `drawn` holds the width of each one, because a
-/// narrower terminal shows a long line as several.
-fn redraw(drawn: &mut Vec<usize>, lines: &[String], width: u16) -> io::Result<()> {
-    let mut out = io::stderr().lock();
-    let rows = drawn.iter().fold(0_usize, |rows, used| {
-        rows.saturating_add(used.div_ceil(usize::from(width).max(1)).max(1))
-    });
-    queue!(out, BeginSynchronizedUpdate)?;
-    if rows > 0 {
-        queue!(out, MoveUp(u16::try_from(rows).unwrap_or(u16::MAX)))?;
-    }
-    queue!(out, MoveToColumn(0), Clear(ClearType::FromCursorDown))?;
-    for line in lines {
-        write!(out, "{}\r\n", line.trim_end())?;
-    }
-    queue!(out, EndSynchronizedUpdate)?;
-    out.flush()?;
-    *drawn = lines
-        .iter()
-        .map(|line| without_styles(line).width())
-        .collect();
-    Ok(())
-}
-
 /// The same decision line by line, for screen readers and terminals that cannot redraw.
 fn transcript(
     theme: Theme,
@@ -256,6 +196,7 @@ fn transcript(
             lines.push(screen.spoken(index.saturating_add(1), row));
         }
         lines.push(screen.spoken_verdict(&review.danger()));
+        lines.extend(review.time.as_ref().map(|time| format!("Time: {time}")));
         joined(&lines)
     };
     say(&list(review));
@@ -315,6 +256,7 @@ mod tests {
                 })
                 .collect(),
             place: Place::default(),
+            time: None,
         }
     }
 

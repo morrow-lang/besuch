@@ -20,6 +20,8 @@ pub struct Row {
 pub struct Review {
     pub rows: Vec<Row>,
     pub place: Place,
+    /// How long earlier runs took, as a sentence.
+    pub time: Option<String>,
 }
 
 /// Which optional permissions start switched on.
@@ -67,7 +69,11 @@ impl Review {
             })
             .collect();
         rows.sort_by_key(|row| !row.new);
-        Ok(Self { rows, place })
+        Ok(Self {
+            rows,
+            place,
+            time: None,
+        })
     }
 
     pub fn decision(&self) -> Decision {

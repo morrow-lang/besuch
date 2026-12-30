@@ -11,6 +11,8 @@ This was the proposal for the prompt that `src/view.rs` and `src/prompt.rs` now 
 - Seeing the time and reading your input rate harmless.
 - An update says that the script changed, without the earlier revision.
 - Several uses of one permission show the first location and a count.
+- The kit has more blocks than proposed, and a script can ask questions and draw live screens. The script hands over text, and Besuch does the drawing: it filters every frame, cuts it to the terminal and replaces the one before. A script still cannot move the cursor, use the alternate screen or draw over earlier output.
+- A `Time` line below the worst case shows how long earlier runs took.
 
  The examples use fictional revisions, files and ratings. The host supplies the actual rating and enforces all existing authorization checks. The examples assume any separate prerequisite for running Git has been met. [Help](mockups/help.ans) shows the requested command surface. Generate the complete options list from the shipping parser, including any retained prototype flags.
 

@@ -30,8 +30,9 @@ ureq = { version = "3.6", default-features = false, features = ["rustls-no-provi
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 terminal_size = "0.4"
 unicode-width = "0.2"
-# Only the command uses these two; built apps do not contain them.
+# Built apps contain it too, for the questions and live screens of the `ui` module.
 crossterm = { version = "0.29", default-features = false, features = ["bracketed-paste", "events", "use-dev-tty", "windows"] }
+# Only the command uses it; built apps do not contain it.
 terminal-colorsaurus = "1.0"
 
 [profile.release]

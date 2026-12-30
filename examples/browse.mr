@@ -1,0 +1,96 @@
+// allow: read ./ because it shows the files in this folder
+// allow: stdin because it reacts to your keys
+
+/// Look around in the current folder with the arrow keys. Prints the path you choose.
+///
+///     besuch run examples/browse.mr
+
+import std.text
+
+import sys
+
+import ui
+
+/// The entries of `folder`, folders first.
+fn entries(folder: String) -> List<sys.DirEntry> {
+    let all = sys.list_dir(folder).unwrap_or([])
+    let folders = all.filter(|entry| entry.kind == sys.PathKind::Dir)
+    folders.concat(all.filter(|entry| entry.kind != sys.PathKind::Dir))
+}
+
+fn preview(path: String, kind: sys.PathKind, rows: Int) -> String {
+    let lines = match kind {
+        sys.PathKind::Dir => entries(path).map(|entry| entry.name),
+        _ => match sys.read_text(path) {
+            Ok(content) => text.byte_prefix(content, 4000).lines(),
+            Err(why) => [ui.quiet(why)],
+        },
+    }
+    lines.slice(0, rows.min(lines.len())).map(|line| ui.fit("  " + line.replace("\t", "  "), 44)).join("\n")
+}
+
+fn frame(folder: String, items: List<sys.DirEntry>, active: Int) -> String {
+    let rows = 12
+    let names = items.map(
+        |entry| if entry.kind == sys.PathKind::Dir { ui.accent(entry.name + "/") } else { entry.name },
+    )
+    let list = ui.panel("Files", ui.menu(names, active, rows))
+    let blocks = match items.get(active) {
+        Some(entry) => [list, ui.panel(entry.name, preview(folder + "/" + entry.name, entry.kind, rows))],
+        None => [list],
+    }
+    let hints = [
+        ui.Pair(key: "↑↓", value: "move"),
+        ui.Pair(key: "→", value: "open"),
+        ui.Pair(key: "←", value: "back"),
+        ui.Pair(key: "Enter", value: "choose"),
+        ui.Pair(key: "q", value: "quit"),
+    ]
+    ui.heading("Browse", folder) + "\n\n" + ui.beside(blocks) + "\n\n" + ui.keys(hints)
+}
+
+pub fn main() -> Result<Unit, String> {
+    if !ui.live() {
+        for entry in entries(".") { sys.println(entry.name) }
+        return Ok(())
+    }
+    let mut folder = "."
+    let mut items = entries(folder)
+    let mut active = 0
+    while true {
+        ui.draw(frame(folder, items, active))
+        match ui.key(-1).unwrap_or("nobody") {
+            "up" | "k" => {
+                active = (active - 1).max(0)
+            },
+            "down" | "j" => {
+                active = (active + 1).min(items.len() - 1).max(0)
+            },
+            "right" | "l" => {
+                if let Some(entry) = items.get(active) {
+                    if entry.kind == sys.PathKind::Dir {
+                        folder = folder + "/" + entry.name
+                        items = entries(folder)
+                        active = 0
+                    }
+                }
+            },
+            "left" | "h" => {
+                if let Some(split) = text.rsplit_once(folder, "/") {
+                    folder = split.before
+                    items = entries(folder)
+                    active = 0
+                }
+            },
+            "enter" => {
+                if let Some(entry) = items.get(active) { sys.println(folder + "/" + entry.name) }
+                break
+            },
+            "q" | "esc" | "nobody" => {
+                break
+            },
+            _ => {},
+        }
+    }
+    Ok(())
+}

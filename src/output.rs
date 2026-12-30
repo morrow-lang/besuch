@@ -3,7 +3,13 @@
 use std::io::{self, IsTerminal as _, Write as _};
 use std::time::{Duration, Instant};
 
-use crate::text::{clip, field, terminal, without_styles};
+use crossterm::event::{Event, KeyEventKind, poll, read};
+use crossterm::terminal::size;
+
+use crate::live::{RawMode, is_interrupt, key_name, redraw};
+use crate::text::{
+    ascii_drawing, clip, field, fit, has_unicode, measure, terminal, without_styles,
+};
 use crate::theme::{Depth, Theme};
 
 const STATUS_EVERY: Duration = Duration::from_millis(100);
@@ -21,6 +27,23 @@ pub struct Output {
     err: Option<Theme>,
     /// When the visible status line was drawn.
     status: Option<Instant>,
+    /// The width of each line that `draw` put on the screen last.
+    frame: Vec<usize>,
+    /// Held between keys, so that nothing typed in the meantime appears on the screen.
+    raw: Option<RawMode>,
+    unicode: bool,
+}
+
+/// What `key` waited for.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Pressed {
+    Key(String),
+    /// The time was over first.
+    Nothing,
+    /// Nobody can press keys here.
+    Nobody,
+    /// Ctrl+C.
+    Stop,
 }
 
 impl Output {
@@ -34,16 +57,19 @@ impl Output {
             out: theme(Theme::detect(&out), out.is_terminal()),
             err: theme(Theme::detect(&err), err.is_terminal()),
             status: None,
+            frame: Vec::new(),
+            raw: None,
+            unicode: has_unicode(),
         }
     }
 
     pub fn write(&mut self, stream: Stream, text: &str, newline: bool) {
-        self.clear_status();
+        self.settle();
         let theme = match stream {
             Stream::Out => self.out,
             Stream::Err => self.err,
         };
-        let mut text = theme.map_or_else(|| without_styles(text), |theme| terminal(text, theme));
+        let mut text = theme.map_or_else(|| without_styles(text), |theme| self.shown(text, theme));
         if newline {
             text.push('\n');
         }
@@ -57,6 +83,7 @@ impl Output {
             self.clear_status();
             return;
         }
+        self.leave_frame();
         let recent = self.status.is_some_and(|at| at.elapsed() < STATUS_EVERY);
         if recent || !io::stderr().is_terminal() || Theme::plain_mode() {
             return;
@@ -69,6 +96,97 @@ impl Output {
         self.status = Some(Instant::now());
     }
 
+    fn shown(&self, text: &str, theme: Theme) -> String {
+        let text = terminal(text, theme);
+        if self.unicode {
+            text
+        } else {
+            ascii_drawing(&text)
+        }
+    }
+
+    /// Keep the last frame on the screen and continue below it.
+    fn leave_frame(&mut self) {
+        self.raw = None;
+        self.frame.clear();
+    }
+
+    /// Get the terminal ready for ordinary output or another question.
+    pub fn settle(&mut self) {
+        self.clear_status();
+        self.leave_frame();
+    }
+
+    /// Give the keyboard back, for example while another program runs. Ctrl+C works again.
+    pub fn release(&mut self) {
+        self.raw = None;
+    }
+
+    /// Whether a person can see frames and press keys.
+    pub fn is_live() -> bool {
+        crate::input::someone_is_there() && !Theme::plain_mode()
+    }
+
+    /// Show `frame` in place of the one before. Lines that do not fit are cut.
+    pub fn draw(&mut self, frame: &str) {
+        if !io::stderr().is_terminal() || Theme::plain_mode() {
+            return;
+        }
+        let (Some(theme), Ok((width, height))) = (self.err, size()) else {
+            return;
+        };
+        self.clear_status();
+        // The cursor needs the last row, and the last column could wrap.
+        let (columns, rows) = (width.saturating_sub(1), height.saturating_sub(1));
+        let frame = self.shown(&frame.replace('\t', "    "), theme);
+        let lines: Vec<String> = frame
+            .split('\n')
+            .take(rows.into())
+            .map(|line| {
+                if measure(line) > columns.into() {
+                    fit(line, columns.into())
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect();
+        // A terminal that went away is not the script's fault.
+        let _ = redraw(&mut self.frame, &lines, width);
+    }
+
+    /// Wait up to `wait` for a key, or without a limit.
+    pub fn key(&mut self, wait: Option<Duration>) -> Pressed {
+        if !Self::is_live() {
+            return Pressed::Nobody;
+        }
+        if self.raw.is_none() {
+            self.raw = RawMode::start().ok();
+        }
+        let until = wait.and_then(|wait| Instant::now().checked_add(wait));
+        loop {
+            if let Some(until) = until {
+                match poll(until.saturating_duration_since(Instant::now())) {
+                    Ok(true) => {}
+                    Ok(false) => return Pressed::Nothing,
+                    Err(_) => return Pressed::Nobody,
+                }
+            }
+            match read() {
+                Ok(Event::Key(key)) if key.kind != KeyEventKind::Release => {
+                    if is_interrupt(key.code, key.modifiers) {
+                        return Pressed::Stop;
+                    }
+                    if let Some(name) = key_name(key.code, key.modifiers) {
+                        return Pressed::Key(name);
+                    }
+                }
+                Ok(Event::Resize(..)) => return Pressed::Key(String::from("resize")),
+                Ok(_) => {}
+                Err(_) => return Pressed::Nobody,
+            }
+        }
+    }
+
     fn clear_status(&mut self) {
         if self.status.take().is_some() {
             send(Stream::Err, "\r\u{1b}[K");
@@ -77,7 +195,7 @@ impl Output {
 
     /// Leave the terminal without a status line and in its normal style.
     pub fn finish(&mut self) {
-        self.clear_status();
+        self.settle();
         for (stream, theme) in [(Stream::Out, self.out), (Stream::Err, self.err)] {
             if theme.is_some_and(|theme| theme.depth != Depth::None) {
                 send(stream, "\u{1b}[0m");

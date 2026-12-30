@@ -5,15 +5,20 @@
 //! `approvals`; a built app carries only `payload`, `host` and the virtual machine.
 
 pub mod approvals;
+pub mod clock;
 pub mod danger;
 pub mod fetch;
 pub mod host;
+pub mod input;
+pub mod json;
+pub mod live;
 pub mod output;
 pub mod payload;
 pub mod permissions;
 pub mod plan;
 pub mod prompt;
 pub mod review;
+pub mod runs;
 pub mod text;
 pub mod theme;
 pub mod view;

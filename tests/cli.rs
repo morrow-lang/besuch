@@ -347,3 +347,76 @@ fn pipes_get_plain_text_from_the_kit() {
         .unwrap();
     assert!(text(&colored).1.contains("\u{1b}[1mReport"));
 }
+
+#[test]
+fn blocks_fit_together_and_wide_letters_keep_columns() {
+    let folder = Folder::new("blocks");
+    folder.write(
+        "k.mr",
+        "import sys\nimport ui\npub fn main() {\n    \
+         let tree = ui.tree([ui.Node(label: \"src\", children: [ui.Node(label: \"日本.rs\"), \
+         ui.Node(label: \"b\")])])\n    \
+         sys.println(ui.beside([ui.panel(\"Files\", tree), ui.panel(\"\", ui.bullets([\"one\"]))]))\n    \
+         sys.println(ui.changes(\"a\\nb\", \"a\\nc\", 1))\n}\n",
+    );
+    let expected = "  \
+  ╭─ Files ────╮  ╭───────╮
+  │ src        │  │ • one │
+  │ ├─ 日本.rs │  ╰───────╯
+  │ └─ b       │
+  ╰────────────╯
+  @@ -1,2 +1,2 @@
+   a
+  -b
+  +c
+";
+    let (code, out, err) = folder.tool(&["run", "k.mr"]);
+    assert_eq!((code, out.as_str()), (0, expected), "{err}");
+}
+
+#[test]
+fn questions_need_permission_and_a_person() {
+    let folder = Folder::new("questions");
+    let body = "import sys\nimport ui\npub fn main() {\n    \
+                let sure = ui.confirm(\"Go?\")\n    let one = ui.choose(\"Which?\", [\"a\"])\n    \
+                sys.println(f\"{ui.live()} {sure:?} {one:?} {ui.key(-1):?}\")\n    ui.draw(\"frame\")\n}\n";
+    folder.write("q.mr", body);
+    let (code, _, err) = folder.run(&["q.mr"]);
+    assert_eq!(code, 2);
+    assert!(err.contains("// allow: stdin"), "{err}");
+    folder.write("q.mr", &format!("// allow: stdin\n{body}"));
+    let nobody = "false None None Some(\"nobody\")\n";
+    assert_eq!(folder.run(&["q.mr"]), (0, nobody.into(), String::new()));
+    // Someone who does not allow input is asked nothing either.
+    let (code, out, _) = folder.run(&["--block", "stdin", "q.mr"]);
+    assert_eq!((code, out.as_str()), (0, nobody));
+}
+
+#[test]
+fn a_run_far_above_the_usual_time_says_so() {
+    let folder = Folder::new("time");
+    folder.write(
+        "s.mr",
+        "// allow: exec sleep\nimport sys\npub fn main(args: List<String>) -> Result<Unit, String> {\n    \
+         let done = sys.exec(\"sleep\", args, \"\")?\n    sys.exit(done.code)\n    Ok(())\n}\n",
+    );
+    let (_, out, _) = folder.tool(&["show", "s.mr"]);
+    assert!(out.contains("Not known before the first run."), "{out}");
+    // `sys.exit(0)` is a success too. A failed run does not count.
+    for time in ["0", "0", "wrong", "0"] {
+        assert_eq!(folder.run(&["s.mr", time]).2, "", "{time}");
+    }
+    let (_, out, _) = folder.tool(&["show", "--json", "s.mr", "1"]);
+    assert!(
+        out.contains("\"earlier_runs\": 3") && out.contains("\"danger\": \"high\""),
+        "{out}"
+    );
+    let (code, _, err) = folder.run(&["--stats", "s.mr", "2.4"]);
+    assert_eq!(code, 0);
+    assert!(
+        err.contains("Still running after 2.")
+            && err.contains("It usually takes under 0.1 s.")
+            && err.contains("Took 2."),
+        "{err}"
+    );
+}

@@ -1,0 +1,72 @@
+/// Show every text block of the `ui` module.
+///
+///     besuch run examples/gallery.mr
+
+import sys
+
+import ui
+
+fn show(name: String, block: String) {
+    sys.println("")
+    sys.println("  " + ui.quiet("ui.") + ui.accent(name))
+    sys.println(block)
+}
+
+pub fn main() {
+    let files = ui.table(
+        [ui.Column(title: "File"), ui.Column(title: "Lines", align: ui.Align::Right), ui.Column(title: "This week")],
+        [
+            ["README.md", "84", ui.sparkline([3, 4, 2, 6, 5, 9, 7])],
+            ["src/日本.mr", "216", ui.sparkline([9, 7, 7, 4, 3, 1, 0])],
+        ],
+    )
+    let sizes = ui.chart(
+        [
+            ui.Amount(label: "src", value: 5405),
+            ui.Amount(label: "website", value: 2210),
+            ui.Amount(label: "docs", value: 310, shown: "310 new"),
+        ],
+    )
+    sys.println(ui.heading("Gallery", "the ui module"))
+    show("table, sparkline", files)
+    show("chart", sizes)
+    show("facts", ui.facts([ui.Pair(key: "Total", value: "300 lines"), ui.Pair(key: "Largest", value: "src/main.mr")]))
+    show(
+        "steps",
+        ui.steps(
+            [
+                ui.Step(label: "Fetch", state: ui.State::Done, detail: "0.4 s"),
+                ui.Step(label: "Build", state: ui.State::Failed, detail: "exit code 1"),
+                ui.Step(label: "Test", state: ui.State::Running),
+                ui.Step(label: "Publish", state: ui.State::Waiting),
+                ui.Step(label: "Announce", state: ui.State::Skipped, detail: "no release"),
+            ],
+        ),
+    )
+    let folders = [
+        ui.Node(label: "src", children: [ui.Node(label: "host.rs"), ui.Node(label: "ui.mr")]),
+        ui.Node(label: "README.md"),
+    ]
+    let tree = ui.tree([ui.Node(label: "besuch", children: folders)])
+    let list = ui.bullets(["Colors follow the terminal", "Pipes get plain text"])
+    show("beside, panel, tree, bullets", ui.beside([ui.panel("Files", tree), ui.panel("Rules", list)]))
+    show("changes", ui.changes("name = a\nsize = 1\nend", "name = b\nsize = 1\nend", 1))
+    show("bar", ui.bar(72, 20, "of lines in src/main.mr"))
+    show("tabs", ui.tabs(["Files", "Commits", "Branches"], 1))
+    show("menu, keys", ui.menu(["main", "feature/kit", "fix/license"], 1, 5) + "\n\n" + ui.keys([ui.Pair(key: "↑↓", value: "move"), ui.Pair(key: "Enter", value: "open")]))
+    show(
+        "notice",
+        [
+            ui.notice(ui.Tone::Info, "Nothing to do."),
+            ui.notice(ui.Tone::Success, "Wrote 2 files."),
+            ui.notice(ui.Tone::Note, "Blank lines count too."),
+            ui.notice(ui.Tone::Error, "The file is missing."),
+        ].join("\n"),
+    )
+    show(
+        "paragraph",
+        ui.paragraph(
+            "Long text breaks at spaces and stays easy to read, even in a very wide terminal. Every block fits the terminal, and falls back to a simpler form when there is no room.",
+        ),
+    )
+}

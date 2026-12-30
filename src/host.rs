@@ -5,16 +5,24 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::{self, BufRead as _, Read, Write as _};
+use std::io::{self, BufRead as _, IsTerminal as _, Read, Write as _};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::mpsc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use morrow::{Host, HostCtx, HostError, HostValue, Limits, Program, RenderOptions, TrapKind, Vm};
+use morrow::{
+    Host, HostCtx, HostError, HostValue, Limits, Outcome, Program, RenderOptions, Step, Trap,
+    TrapKind, Vm,
+};
 
-use crate::output::{Output, Stream, width};
+use crate::clock::{Alarm, Clock, spoken, watch};
+use crate::input::{self, Answer, Stopped};
+use crate::output::{Output, Pressed, Stream, width};
 use crate::permissions::{ANY, ARGS, Decision, Kind, Permissions, Rule};
 use crate::plan::main_args;
+use crate::runs::Cost;
+use crate::text::{fit, measure};
 
 /// Modules that Besuch provides, with their Morrow source.
 pub const MODULES: [(&str, &str); 3] = [
@@ -23,10 +31,25 @@ pub const MODULES: [(&str, &str); 3] = [
     ("besuch", include_str!("besuch.mr")),
 ];
 
-/// Stops endless loops. A busy loop took about 5 seconds to reach this on a 2026 desktop.
-const FUEL: u64 = 200_000_000;
+/// Stops endless loops. A busy loop took about 3 seconds to reach this on a 2026 laptop.
+///
+/// A script that reads keys gets this much again after each wait for one, so an interactive
+/// tool can stay open.
+pub const FUEL: u64 = 200_000_000;
+/// How often to check that. Must divide `FUEL`.
+const SLICE: u64 = 10_000_000;
+/// The exit code of a program that Ctrl+C stopped, as in a shell.
+const INTERRUPTED: i64 = 130;
+const WIDEST: usize = 1000;
 const MEMORY: u64 = 256 * 1024 * 1024;
 const DEPTH: u32 = 256;
+
+/// A script that waits less than this between keys is calculating, not resting.
+const SHORTEST_REST: Duration = Duration::from_millis(10);
+/// Looking for a key without resting takes far longer than an ordinary step.
+const FUEL_PER_GLANCE: u64 = 1000;
+/// What `ui.key` returns when nobody can press keys, so that a loop can end.
+const NOBODY: &str = "nobody";
 
 const BYTES_PER_FUEL: u64 = 64;
 const FUEL_PER_ENTRY: u64 = 16;
@@ -55,9 +78,18 @@ pub enum SysFn {
     Allowed,
     Status,
     Width,
+    Measure,
+    Fit,
+    Live,
+    Draw,
+    Key,
+    Choose,
+    ChooseMany,
+    Confirm,
+    Ask,
 }
 
-const SYS_FNS: [(&str, SysFn, Option<Kind>); 22] = [
+const SYS_FNS: [(&str, SysFn, Option<Kind>); 31] = [
     ("sys.args", SysFn::Args, None),
     ("sys.print", SysFn::Print, None),
     ("sys.println", SysFn::Println, None),
@@ -80,6 +112,15 @@ const SYS_FNS: [(&str, SysFn, Option<Kind>); 22] = [
     ("besuch.allowed", SysFn::Allowed, None),
     ("ui.status", SysFn::Status, None),
     ("ui.width", SysFn::Width, None),
+    ("ui.measure", SysFn::Measure, None),
+    ("ui.fit", SysFn::Fit, None),
+    ("ui.live", SysFn::Live, None),
+    ("ui.draw", SysFn::Draw, None),
+    ("ui.key", SysFn::Key, Some(Kind::Stdin)),
+    ("ui.choose", SysFn::Choose, Some(Kind::Stdin)),
+    ("ui.choose_many", SysFn::ChooseMany, Some(Kind::Stdin)),
+    ("ui.confirm", SysFn::Confirm, Some(Kind::Stdin)),
+    ("ui.ask", SysFn::Ask, Some(Kind::Stdin)),
 ];
 
 /// The function behind a name such as `sys.read_text`, and the permission it needs.
@@ -97,40 +138,133 @@ pub struct Finished {
     pub code: u8,
     /// Blocked permissions that the script tried to use.
     pub blocked: BTreeSet<Rule>,
+    pub cost: Cost,
 }
 
-/// Run `main`.
-pub fn execute(program: &Program, decision: &Decision, args: Vec<String>) -> Finished {
+/// Run `main`. With an `alarm`, say so when the run takes unusually long.
+pub fn execute(
+    program: &Program,
+    decision: &Decision,
+    args: Vec<String>,
+    alarm: Option<&Alarm>,
+) -> Finished {
+    let clock = Clock::start();
+    let Some(alarm) = alarm else {
+        return run(program, decision, args, &clock);
+    };
+    let (running, finished) = mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            // Owned here, because the receiver cannot be shared between threads.
+            let finished = finished;
+            watch(&clock, alarm, &finished, overdue);
+        });
+        let result = run(program, decision, args, &clock);
+        drop(running);
+        result
+    })
+}
+
+fn overdue(worked: Duration, alarm: &Alarm) -> String {
+    let stop = if io::stdin().is_terminal() {
+        " Press Ctrl+C to stop it."
+    } else {
+        ""
+    };
+    format!(
+        "  Note  Still running after {}. It usually takes {}.{stop}\n",
+        spoken(worked),
+        spoken(alarm.usual)
+    )
+}
+
+fn run(program: &Program, decision: &Decision, args: Vec<String>, clock: &Clock) -> Finished {
     let mut output = Output::new();
     let Some((entry, _)) = program.find_export("main") else {
         return failed(&mut output, "the program has no `main`");
     };
     let values = main_args(program, &args);
-    let mut host = match SysHost::new(program, decision, args) {
+    let mut host = match SysHost::new(program, decision, args, clock.clone()) {
         Ok(host) => host,
         Err(err) => return failed(&mut output, &err),
     };
-    let limits = Limits {
-        fuel: FUEL,
-        memory_bytes: MEMORY,
-        call_depth: DEPTH,
-    };
-    let code = match Vm::new().call(program, &mut host, entry, &values, limits) {
-        Ok(outcome) => print_result(&mut host.output, &outcome.value),
-        Err(trap) => {
-            if let Some(code) = host.exit_code.filter(|_| trap.kind == TrapKind::HostError) {
-                u8::try_from(code).unwrap_or(1)
-            } else {
+    let (code, stats) = match drive(program, &mut host, entry, &values) {
+        Ok(outcome) => (
+            print_result(&mut host.output, &outcome.value),
+            outcome.stats,
+        ),
+        Err(End::Trap(trap)) => {
+            let exit = host
+                .exit_code
+                .filter(|_| trap.kind == TrapKind::HostError)
+                .map(|code| u8::try_from(code).unwrap_or(1));
+            let code = exit.unwrap_or_else(|| {
                 let text = morrow::render_trap(&trap, None, RenderOptions::plain());
                 host.output.write(Stream::Err, text.trim_end(), true);
                 1
-            }
+            });
+            (code, trap.stats)
+        }
+        Err(End::Restless) => {
+            let message = "The script calculated for too long without waiting for a key.";
+            (fail(&mut host.output, message), morrow::RunStats::default())
         }
     };
     host.output.finish();
     Finished {
         code,
         blocked: host.blocked_used,
+        cost: Cost {
+            time: clock.worked(),
+            fuel: stats.fuel_used,
+            memory: stats.mem_peak,
+        },
+    }
+}
+
+/// Why a run ended early.
+enum End {
+    Trap(Box<Trap>),
+    /// An interactive script used up its fuel between two keys.
+    Restless,
+}
+
+fn drive(
+    program: &Program,
+    host: &mut SysHost,
+    entry: u32,
+    values: &[HostValue],
+) -> Result<Outcome, End> {
+    let trap = |trap| End::Trap(Box::new(trap));
+    let interactive = program
+        .externs
+        .iter()
+        .any(|ext| ext.qualified_name == "ui.key");
+    let limits = Limits {
+        fuel: if interactive { u64::MAX } else { FUEL },
+        memory_bytes: MEMORY,
+        call_depth: DEPTH,
+    };
+    let mut vm = Vm::new();
+    if !interactive {
+        return vm.call(program, host, entry, values, limits).map_err(trap);
+    }
+    vm.start(program, entry, values, limits).map_err(trap)?;
+    let mut used = 0_u64;
+    loop {
+        // This host answers every call at once, so nothing but the slice can end a step.
+        if let Step::Done(outcome) = vm.resume(program, host, SLICE).map_err(trap)? {
+            return Ok(outcome);
+        }
+        used = if std::mem::take(&mut host.rested) {
+            0
+        } else {
+            used.saturating_add(SLICE)
+        };
+        if used >= FUEL {
+            vm.cancel();
+            return Err(End::Restless);
+        }
     }
 }
 
@@ -233,6 +367,9 @@ enum Denied {
 }
 
 struct SysHost {
+    clock: Clock,
+    /// The script waited for a key since the last check.
+    rested: bool,
     fns: Vec<Option<(SysFn, Option<Kind>)>>,
     names: Vec<String>,
     allowed: Vec<Grant>,
@@ -244,7 +381,12 @@ struct SysHost {
 }
 
 impl SysHost {
-    fn new(program: &Program, decision: &Decision, args: Vec<String>) -> Result<Self, String> {
+    fn new(
+        program: &Program,
+        decision: &Decision,
+        args: Vec<String>,
+        clock: Clock,
+    ) -> Result<Self, String> {
         let names: Vec<String> = program
             .externs
             .iter()
@@ -258,6 +400,8 @@ impl SysHost {
                 .collect::<Result<Vec<_>, _>>()
         };
         Ok(Self {
+            clock,
+            rested: false,
             fns: names.iter().map(|name| lookup(name)).collect(),
             names,
             allowed: grants(&decision.allowed)?,
@@ -348,6 +492,26 @@ impl SysHost {
                 Ok(HostValue::Unit)
             }
             SysFn::Width => Ok(HostValue::Int(width().into())),
+            SysFn::Measure => {
+                let text = str_arg(args, 0, name)?;
+                charge(ctx, text.len())?;
+                Ok(int_value(measure(text)))
+            }
+            SysFn::Fit => {
+                let text = str_arg(args, 0, name)?.replace('\n', " ");
+                let room = usize::try_from(int_arg(args, 1, name)?).unwrap_or(0);
+                let room = room.min(WIDEST);
+                charge(ctx, text.len().saturating_add(room))?;
+                Ok(HostValue::String(fit(&text, room)))
+            }
+            SysFn::Live => Ok(HostValue::Bool(Output::is_live())),
+            SysFn::Draw => {
+                let frame = str_arg(args, 0, name)?;
+                charge(ctx, frame.len())?;
+                self.clock.set_drawing();
+                self.output.draw(frame);
+                Ok(HostValue::Unit)
+            }
             SysFn::Exit => {
                 self.exit_code = Some(int_arg(args, 0, name)?);
                 Err(HostError::new("exit").into())
@@ -378,17 +542,16 @@ impl SysHost {
             SysFn::ReadStdin => {
                 self.check_kind(name, Kind::Stdin)?;
                 let mut bytes = Vec::new();
-                let read = io::stdin()
-                    .lock()
-                    .take(MEMORY.saturating_add(1))
-                    .read_to_end(&mut bytes);
+                let mut read = io::stdin().lock().take(MEMORY.saturating_add(1));
+                let read = self.clock.off(|| read.read_to_end(&mut bytes));
                 charge(ctx, bytes.len())?;
                 Ok(text_result("stdin", read.map(|_| bytes)))
             }
             SysFn::ReadLine => {
                 self.check_kind(name, Kind::Stdin)?;
-                self.output.status("");
-                Ok(read_line(ctx)?)
+                self.output.settle();
+                let clock = self.clock.clone();
+                Ok(read_line(ctx, &clock)?)
             }
             SysFn::Cwd => {
                 self.check_kind(name, Kind::Read)?;
@@ -450,6 +613,7 @@ impl SysHost {
                 let input = str_arg(args, 2, name)?;
                 self.check_name(name, Kind::Exec, cmd)?;
                 charge(ctx, input.len())?;
+                self.output.release();
                 Ok(exec(cmd, &child_args, input, ctx)?)
             }
             SysFn::NowMs => {
@@ -460,8 +624,89 @@ impl SysHost {
                     .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok());
                 Ok(HostValue::Int(now.unwrap_or_default()))
             }
+            _ => self.input(func, name, args, ctx),
+        }
+    }
+
+    /// The functions that wait for a person at the terminal.
+    fn input(
+        &mut self,
+        func: SysFn,
+        name: &str,
+        args: &[HostValue],
+        ctx: &mut HostCtx<'_>,
+    ) -> Result<HostValue, Denied> {
+        self.check_kind(name, Kind::Stdin)?;
+        let clock = self.clock.clone();
+        if func == SysFn::Key {
+            let wait = int_arg(args, 0, name)?;
+            let wait = u64::try_from(wait).ok().map(Duration::from_millis);
+            if wait.is_none_or(|wait| wait >= SHORTEST_REST) {
+                self.rested = true;
+            } else {
+                ctx.charge_fuel(FUEL_PER_GLANCE).map_err(fuel_error)?;
+            }
+            return match clock.off(|| self.output.key(wait)) {
+                Pressed::Key(key) => {
+                    self.rested = true;
+                    Ok(some_value(HostValue::String(key)))
+                }
+                Pressed::Nothing => Ok(none_value()),
+                Pressed::Nobody => Ok(some_value(HostValue::String(String::from(NOBODY)))),
+                Pressed::Stop => Err(self.interrupted()),
+            };
+        }
+        self.output.settle();
+        self.rested = true;
+        let question = str_arg(args, 0, name)?;
+        charge(ctx, question.len())?;
+        match func {
+            SysFn::Choose => {
+                let options = str_list_arg(args, 1, name)?;
+                let answer = clock.off(|| input::choose(question, &options));
+                self.answered(answer, int_value)
+            }
+            SysFn::ChooseMany => {
+                let options = str_list_arg(args, 1, name)?;
+                let picked = int_list_arg(args, 2, name)?;
+                let picked = picked
+                    .into_iter()
+                    .filter_map(|index| usize::try_from(index).ok())
+                    .filter(|index| *index < options.len())
+                    .collect();
+                let answer = clock.off(|| input::choose_many(question, &options, picked));
+                self.answered(answer, |picked| {
+                    HostValue::List(picked.into_iter().map(int_value).collect())
+                })
+            }
+            SysFn::Confirm => {
+                let answer = clock.off(|| input::confirm(question));
+                self.answered(answer, HostValue::Bool)
+            }
+            SysFn::Ask => {
+                let preset = str_arg(args, 1, name)?;
+                let answer = clock.off(|| input::text(question, preset));
+                self.answered(answer, HostValue::String)
+            }
             _ => Err(HostError::new(format!("`{name}` is not available")).into()),
         }
+    }
+
+    fn answered<T>(
+        &mut self,
+        answer: Answer<T>,
+        value: impl FnOnce(T) -> HostValue,
+    ) -> Result<HostValue, Denied> {
+        match answer {
+            Ok(Some(answer)) => Ok(some_value(value(answer))),
+            Ok(None) => Ok(none_value()),
+            Err(Stopped) => Err(self.interrupted()),
+        }
+    }
+
+    fn interrupted(&mut self) -> Denied {
+        self.exit_code = Some(INTERRUPTED);
+        HostError::new("interrupted").into()
     }
 }
 
@@ -474,7 +719,13 @@ impl From<HostError> for Denied {
 /// What a function returns when its permission is switched off: its normal way to fail.
 fn blocked_value(func: SysFn, rule: &Rule) -> HostValue {
     match func {
-        SysFn::ReadLine | SysFn::Env => none_value(),
+        SysFn::ReadLine
+        | SysFn::Env
+        | SysFn::Choose
+        | SysFn::ChooseMany
+        | SysFn::Confirm
+        | SysFn::Ask => none_value(),
+        SysFn::Key => some_value(HostValue::String(String::from(NOBODY))),
         SysFn::PathKind => variant("sys.PathKind", "Missing", Vec::new()),
         SysFn::NowMs => HostValue::Int(0),
         _ => err_value(format!("`{rule}` is blocked")),
@@ -593,12 +844,10 @@ fn follow(path: &mut PathBuf, links: u32) -> Option<bool> {
     Some(false)
 }
 
-fn read_line(ctx: &mut HostCtx<'_>) -> Result<HostValue, HostError> {
+fn read_line(ctx: &mut HostCtx<'_>, clock: &Clock) -> Result<HostValue, HostError> {
     let mut bytes = Vec::new();
-    let read = io::stdin()
-        .lock()
-        .take(MEMORY)
-        .read_until(b'\n', &mut bytes);
+    let mut read = io::stdin().lock().take(MEMORY);
+    let read = clock.off(|| read.read_until(b'\n', &mut bytes));
     charge(ctx, bytes.len())?;
     if !matches!(read, Ok(count) if count > 0) {
         return Ok(none_value());
@@ -812,6 +1061,23 @@ fn str_list_arg(args: &[HostValue], idx: usize, name: &str) -> Result<Vec<String
             _ => Err(bad_args(name)),
         })
         .collect()
+}
+
+fn int_list_arg(args: &[HostValue], idx: usize, name: &str) -> Result<Vec<i64>, HostError> {
+    let Some(HostValue::List(items)) = args.get(idx) else {
+        return Err(bad_args(name));
+    };
+    items
+        .iter()
+        .map(|item| match item {
+            HostValue::Int(number) => Ok(*number),
+            _ => Err(bad_args(name)),
+        })
+        .collect()
+}
+
+fn int_value(number: usize) -> HostValue {
+    HostValue::Int(i64::try_from(number).unwrap_or(i64::MAX))
 }
 
 fn bad_args(name: &str) -> HostError {

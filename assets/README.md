@@ -4,6 +4,7 @@ The script arrives with a suitcase. You decide which doors to open.
 
 - [header.png](header.png) (1944 × 820) heads the README and website.
 - [icon.png](icon.png) (1024 × 1024) is the transparent site icon.
+- [kit.png](kit.png) (1120 × 992) is real output of the `ui` module in Maple Mono, drawn by headless Chrome.
 - [social.png](social.png) (1200 × 630) adds space above and below the scaled header for link previews.
 
 Created on 2026-12-30 with the built-in ImageGen tool. ImageMagick set “Besuch” in Maple Mono NF CN Bold, matched the background to `#10151C` and sized the PNGs.

@@ -9,13 +9,15 @@ use std::process::ExitCode;
 use besuch::approvals::{Approval, Approvals};
 use besuch::danger::{Level, Place};
 use besuch::fetch::{Location, Script};
-use besuch::host::execute;
+use besuch::host::{FUEL, execute};
+use besuch::json::{Facts, describe};
 use besuch::output::width_of;
 use besuch::payload::Payload;
 use besuch::permissions::{Declaration, Kind, Permissions, Rule};
 use besuch::plan::{Plan, Refusal, plan};
 use besuch::prompt::{Answer, ask};
 use besuch::review::{Optional, Review, Row};
+use besuch::runs::{History, Runs};
 use besuch::theme::Theme;
 use besuch::view::{Heading, Screen, joined};
 use besuch::{NAME, text::plain};
@@ -29,8 +31,8 @@ const HELP: [(&str, &[(&str, &str)]); 4] = [
                 "Run with the access you choose",
             ),
             (
-                "besuch show <script or app>",
-                "See permissions and danger without running",
+                "besuch show <script or app> [args...]",
+                "See permissions, danger and usual time without running",
             ),
             (
                 "besuch build <script>",
@@ -60,6 +62,8 @@ const HELP: [(&str, &[(&str, &str)]); 4] = [
                 "Run without a question up to low, medium, high or critical danger (run)",
             ),
             ("-y, --yes", "Same as --accept medium (run)"),
+            ("--stats", "Say how much time and memory the run took (run)"),
+            ("--json", "Print the facts for a program or an agent (show)"),
             ("-o <file>", "Where to write the app (build)"),
             ("-h, --help", "Show help"),
             ("-V, --version", "Print the version"),
@@ -148,6 +152,8 @@ struct Options {
     /// Run without a question up to this danger.
     accept: Option<Level>,
     review: bool,
+    stats: bool,
+    json: bool,
     output: Option<PathBuf>,
     rest: Vec<String>,
 }
@@ -209,6 +215,8 @@ fn options(
                 )?);
             }
             "--review" if command == "run" => options.review = true,
+            "--stats" if command == "run" => options.stats = true,
+            "--json" if command == "show" => options.json = true,
             "-o" if command == "build" => {
                 let file = args
                     .next()
@@ -226,7 +234,7 @@ fn options(
             _ => {
                 options.source = arg;
                 options.rest = args.collect();
-                if command != "run" && !options.rest.is_empty() {
+                if command == "build" && !options.rest.is_empty() {
                     return Err(
                         format!("`{command}` takes one script.\nPut options before it.").into(),
                     );
@@ -286,13 +294,30 @@ fn run(options: Options) -> Result<u8, Failure> {
     let approvals = Approvals::open()?;
     let before = approvals.get(&script.id);
     let mut review = review(&options, &script, &plan, before.as_ref())?;
+    let runs = Runs::open()?;
+    let history = runs.get(&script.id);
+    review.time = history.describe();
     // An owner may edit a script on this computer without being asked again.
     let hash = script.remote.then_some(plan.hash.as_str());
     let decide_now = options.review || !review.is_answered_by(before.as_ref(), hash);
     if decide_now && let Some(code) = decide(&options, &script, &plan, &approvals, &mut review) {
         return Ok(code);
     }
-    let finished = execute(&plan.program, &review.decision(), options.rest);
+    let alarm = history.alarm();
+    let finished = execute(
+        &plan.program,
+        &review.decision(),
+        options.rest,
+        alarm.as_ref(),
+    );
+    // A failed run often ends early, so it says nothing about the usual time.
+    if finished.code == 0 {
+        // Losing one measurement does no harm.
+        let _ = runs.add(&script.id, finished.cost);
+    }
+    if options.stats {
+        say(&[err_screen().stats(&finished.cost, FUEL)]);
+    }
     if !finished.blocked.is_empty() && io::stderr().is_terminal() {
         let used = |row: &&Row| finished.blocked.contains(&row.declaration.rule);
         let mut lines = vec![String::new()];
@@ -364,6 +389,10 @@ fn decide(
 fn show(options: &Options) -> Result<u8, Failure> {
     let path = Path::new(&options.source);
     let screen = out_screen();
+    let describe = |facts: &Facts| {
+        let _ = io::stdout().write_all(describe(facts).as_bytes());
+        Ok(0)
+    };
     if path.is_file()
         && let Some((payload, runner_len)) = read_payload(path)?
     {
@@ -371,11 +400,22 @@ fn show(options: &Options) -> Result<u8, Failure> {
             file: &options.source,
             origin: &payload.origin,
         };
-        print(&screen.review(heading, &fixed(&payload), None));
         let genuine = runner().is_ok_and(|runner| {
             fs::read(path).is_ok_and(|bytes| bytes.starts_with(&runner))
                 && u64::try_from(runner.len()) == Ok(runner_len)
         });
+        let review = fixed(&payload, &options.rest);
+        if options.json {
+            return describe(&Facts {
+                origin: &payload.origin,
+                hash: &payload.hash,
+                remote: false,
+                verified: genuine,
+                review: &review,
+                history: &History::default(),
+            });
+        }
+        print(&screen.review(heading, &review, None));
         if !genuine {
             let mut lines = vec![String::new()];
             lines.extend(screen.note(&format!(
@@ -387,7 +427,20 @@ fn show(options: &Options) -> Result<u8, Failure> {
         return Ok(0);
     }
     let (script, plan) = prepare(options)?;
-    let review = review(options, &script, &plan, None)?;
+    let mut review = review(options, &script, &plan, None)?;
+    let history = Runs::open()?.get(&script.id);
+    if options.json {
+        return describe(&Facts {
+            origin: &script.origin,
+            hash: &plan.hash,
+            remote: script.remote,
+            verified: true,
+            review: &review,
+            history: &history,
+        });
+    }
+    let unknown = || String::from("Not known before the first run.");
+    review.time = Some(history.describe().unwrap_or_else(unknown));
     let mut lines = screen.review(Heading::Defaults(&script.origin), &review, None);
     lines.push(String::new());
     lines.push(format!("  Source hash  {}", plan.hash));
@@ -396,7 +449,7 @@ fn show(options: &Options) -> Result<u8, Failure> {
 }
 
 /// The switches of a built app, which nobody can change any more.
-fn fixed(payload: &Payload) -> Review {
+fn fixed(payload: &Payload, args: &[String]) -> Review {
     let rows = |rules: &Permissions, on: bool| {
         rules
             .rules()
@@ -417,7 +470,8 @@ fn fixed(payload: &Payload) -> Review {
     all.extend(rows(&payload.decision.blocked, false));
     Review {
         rows: all,
-        place: Place::here(&[]),
+        place: Place::here(args),
+        time: None,
     }
 }
 

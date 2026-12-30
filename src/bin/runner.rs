@@ -28,5 +28,5 @@ fn start() -> Result<u8, String> {
         .skip(1)
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
-    Ok(execute(&program, &payload.decision, args).code)
+    Ok(execute(&program, &payload.decision, args, None).code)
 }

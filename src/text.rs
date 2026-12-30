@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use unicode_width::UnicodeWidthChar as _;
+use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr};
 
 use crate::theme::{Depth, Role, Theme};
 
@@ -88,6 +88,82 @@ pub fn clip(text: &str, room: usize) -> &str {
     text
 }
 
+/// The columns that the widest line of `text` takes, without counting its styles.
+pub fn measure(text: &str) -> usize {
+    let text = without_styles(text);
+    text.lines().map(UnicodeWidthStr::width).max().unwrap_or(0)
+}
+
+/// `text` in exactly `room` columns: filled up with spaces, or cut with `…` at the end.
+/// Styles take no room, and a cut resets them.
+pub fn fit(text: &str, room: usize) -> String {
+    let used = measure(text);
+    if used <= room {
+        return text.to_owned() + &" ".repeat(room.saturating_sub(used));
+    }
+    if room == 0 {
+        return String::new();
+    }
+    let room = room.saturating_sub(1);
+    let (mut out, mut used, mut styled) = (String::new(), 0_usize, false);
+    let mut rest = text;
+    while let Some(ch) = rest.chars().next() {
+        if let Some((_, after)) = style_sequence(rest) {
+            let end = rest.len().saturating_sub(after.len());
+            out.push_str(rest.get(..end).unwrap_or_default());
+            styled = true;
+            rest = after;
+            continue;
+        }
+        let wide = ch.width().unwrap_or(0);
+        if used.saturating_add(wide) > room {
+            break;
+        }
+        used = used.saturating_add(wide);
+        out.push(ch);
+        rest = rest.strip_prefix(ch).unwrap_or_default();
+    }
+    out.push('…');
+    // A wide character may leave one column free.
+    out.push_str(&" ".repeat(room.saturating_sub(used)));
+    if styled {
+        out.push_str("\u{1b}[0m");
+    }
+    out
+}
+
+/// Whether the terminal's language setting says that it can show more than ASCII.
+pub fn has_unicode() -> bool {
+    let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+        .iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|value| !value.is_empty())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    cfg!(windows) || locale.contains("utf-8") || locale.contains("utf8")
+}
+
+/// Replace the drawing characters of the script kit with ASCII ones of the same width.
+pub fn ascii_drawing(text: &str) -> String {
+    text.chars()
+        .map(|ch| match ch {
+            '─' | '□' | '▃' | '▂' => '-',
+            '│' | '·' | '▏' => '|',
+            '╭' | '╮' | '╰' | '╯' | '├' | '└' | '✓' => '+',
+            '━' | '█' | '▉' | '▊' | '▋' | '▌' | '▍' | '▎' | '■' | '▇' | '▆' => {
+                '#'
+            }
+            '▅' | '▄' => '=',
+            '▁' => '_',
+            '✗' => 'x',
+            '›' => '>',
+            '•' => '*',
+            '…' => '~',
+            ch => ch,
+        })
+        .collect()
+}
+
 /// Split `ESC [ <numbers> m` from the text after it.
 fn style_sequence(text: &str) -> Option<(&str, &str)> {
     let body = text.strip_prefix("\u{1b}[")?;
@@ -129,7 +205,7 @@ fn push_style(out: &mut String, params: &str, theme: Theme) {
     }
 }
 
-fn is_unsafe(ch: char) -> bool {
+pub fn is_unsafe(ch: char) -> bool {
     ch.is_control()
         || matches!(u32::from(ch), 0x061C | 0x200B..=0x200F | 0x2028..=0x202E | 0x2060..=0x2069 | 0xFEFF)
 }
@@ -170,6 +246,22 @@ mod tests {
     fn clip_counts_columns() {
         assert_eq!(clip("日本語", 5), "日本");
         assert_eq!(clip("abc", 5), "abc");
+    }
+
+    #[test]
+    fn fit_fills_or_cuts_to_the_exact_width() {
+        for (text, room, expected) in [
+            ("ab", 4, "ab  "),
+            ("abcd", 4, "abcd"),
+            ("abcde", 4, "abc…"),
+            ("日本語", 4, "日… "),
+            ("\u{1b}[1mabc\u{1b}[0m", 3, "\u{1b}[1mabc\u{1b}[0m"),
+            ("\u{1b}[1mabcd\u{1b}[0m", 3, "\u{1b}[1mab…\u{1b}[0m"),
+            ("abc", 0, ""),
+        ] {
+            assert_eq!(fit(text, room), expected, "{text:?}");
+        }
+        assert_eq!(measure("a\n\u{1b}[1m日本\u{1b}[0m"), 4);
     }
 
     #[test]

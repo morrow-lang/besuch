@@ -189,24 +189,59 @@ fn widest(scope: &str, place: &Place) -> Area {
 }
 
 fn area(path: &Path, home: Option<&Path>) -> Area {
-    const SYSTEM: [&str; 12] = [
-        "/bin", "/boot", "/dev", "/etc", "/lib", "/opt", "/proc", "/root", "/sbin", "/sys", "/usr",
+    // The last five are macOS, where `/etc` and `/var` are links into `/private`.
+    const SYSTEM: [&str; 17] = [
+        "/bin",
+        "/boot",
+        "/dev",
+        "/etc",
+        "/lib",
+        "/opt",
+        "/proc",
+        "/root",
+        "/sbin",
+        "/sys",
+        "/usr",
         "/var",
+        "/Applications",
+        "/Library",
+        "/System",
+        "/private/etc",
+        "/private/var",
     ];
+    // Temporary files on macOS.
+    const TEMPORARY: &str = "/private/var/folders";
+    // Where macOS mounts the volume with the home folders.
+    const DATA: &str = "/System/Volumes/Data";
+    let path = path
+        .strip_prefix(DATA)
+        .map_or_else(|_| path.to_path_buf(), |below| Path::new("/").join(below));
+    let home = home.map(|home| {
+        home.strip_prefix(DATA)
+            .map_or_else(|_| home.to_path_buf(), |below| Path::new("/").join(below))
+    });
+    let (path, home) = (path.as_path(), home.as_deref());
     if path.parent().is_none() || home.is_some_and(|home| home.starts_with(path)) {
         return Area::Everything;
     }
-    if SYSTEM.iter().any(|system| path.starts_with(system)) {
+    if SYSTEM.iter().any(|system| path.starts_with(system)) && !path.starts_with(TEMPORARY) {
         return Area::Sensitive;
     }
-    // Hidden entries in the home folder hold settings, keys and startup files.
-    let hidden_at_home = home
+    // Hidden entries in the home folder hold settings, keys and startup files. On macOS,
+    // `Library` does too.
+    let settings = home
         .and_then(|home| path.strip_prefix(home).ok())
         .and_then(|below| below.components().next())
-        .is_some_and(|first| first.as_os_str().to_string_lossy().starts_with('.'));
+        .is_some_and(|first| {
+            let name = first.as_os_str();
+            name.to_string_lossy().starts_with('.')
+                || (cfg!(target_os = "macos") && name.eq_ignore_ascii_case("Library"))
+        });
     // Git runs the programs in `.git/hooks`.
-    let git = path.components().any(|part| part.as_os_str() == ".git");
-    if hidden_at_home || git || home.is_some_and(|home| path.starts_with(home.join("bin"))) {
+    let git = path
+        .components()
+        .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"));
+    if settings || git || home.is_some_and(|home| path.starts_with(home.join("bin"))) {
         return Area::Sensitive;
     }
     Area::Small
@@ -283,7 +318,8 @@ mod tests {
 
     fn level(rules: &str, args: &[&str]) -> Level {
         let place = Place {
-            home: Some(PathBuf::from("/home/ada")),
+            // As in `Place::here`. On macOS, `/home` is a link.
+            home: resolve(Path::new("/home/ada")),
             args: args.iter().map(|arg| String::from(*arg)).collect(),
         };
         rate(&Permissions::from_lines(rules).unwrap(), &place).level
@@ -324,5 +360,29 @@ mod tests {
         );
         assert_eq!(level("write args", &["/home/ada/.bashrc"]), Level::Critical);
         assert_eq!(level("read args", &["/home/ada"]), Level::Medium);
+    }
+
+    #[test]
+    fn knows_the_folders_of_macos() {
+        let home = Path::new("/Users/ada");
+        let area = |path: &str| area(Path::new(path), Some(home));
+        assert_eq!(area("/Users/ada/code"), Area::Small);
+        assert_eq!(area("/System/Volumes/Data/Users/ada/code"), Area::Small);
+        assert_eq!(area("/private/var/folders/x/T/out"), Area::Small);
+        assert_eq!(area("/private/tmp/out"), Area::Small);
+        for path in [
+            "/private/etc/hosts",
+            "/private/var/db",
+            "/Applications/Mail.app",
+            "/System/Volumes/Data/Users/ada/.zshrc",
+            "/Users/ada/code/.GIT/hooks",
+        ] {
+            assert_eq!(area(path), Area::Sensitive, "{path}");
+        }
+        assert_eq!(area("/Users"), Area::Everything);
+        assert_eq!(
+            area("/Users/ada/Library/LaunchAgents/x.plist") == Area::Sensitive,
+            cfg!(target_os = "macos")
+        );
     }
 }

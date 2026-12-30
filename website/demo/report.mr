@@ -58,7 +58,8 @@ pub fn main(args: List<String>) -> Result<Unit, String> {
     let mut columns = [ui.Column(title: "File"), ui.Column(title: "Lines", align: ui.Align::Right)]
     if names { columns.push(ui.Column(title: "Last changed by")) }
 
-    sys.println(ui.heading("Line report", f"{args.len()} files"))
+    let files = args.len()
+    sys.println(ui.heading("Line report", if files == 1 { "1 file" } else { f"{files} files" }))
     sys.println("")
     sys.println(ui.table(columns, rows))
     sys.println("")

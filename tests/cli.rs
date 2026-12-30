@@ -5,15 +5,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-const TOOL: &str = env!("CARGO_BIN_EXE_morrow-tool");
+const TOOL: &str = env!("CARGO_BIN_EXE_besuch");
 // Building the test also builds the runner that `build` looks for beside the command.
-const RUNNER: &str = env!("CARGO_BIN_EXE_morrow-tool-runner");
+const RUNNER: &str = env!("CARGO_BIN_EXE_besuch-runner");
 
 struct Folder(PathBuf);
 
 impl Folder {
     fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("morrow-tool-{name}-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("besuch-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap();
         Self(path)
@@ -31,6 +31,9 @@ impl Folder {
             .args(args)
             .current_dir(&self.0)
             .env("XDG_DATA_HOME", self.0.join("data"))
+            .env("LANG", "C.UTF-8")
+            .env_remove("LC_ALL")
+            .env_remove("CLICOLOR_FORCE")
             .stdin(Stdio::null())
             .output()
             .unwrap()
@@ -38,6 +41,11 @@ impl Folder {
 
     fn tool(&self, args: &[&str]) -> (i32, String, String) {
         text(&self.command(TOOL, args))
+    }
+
+    /// Run a script without a question, whatever its danger.
+    fn run(&self, args: &[&str]) -> (i32, String, String) {
+        self.tool(&[&["run", "--accept", "critical"], args].concat())
     }
 }
 
@@ -67,14 +75,14 @@ fn undeclared_access_is_refused_before_any_code_runs() {
          pub fn main() -> Result<Unit, String> {\n    sys.println(\"started\")\n    \
          sys.println(hidden(\"a.mr\")?)\n    Ok(())\n}\n",
     );
-    let (code, out, err) = folder.tool(&["run", "a.mr"]);
+    let (code, out, err) = folder.run(&["a.mr"]);
     assert_eq!((code, out.as_str()), (2, ""));
     assert!(
-        err.contains("read files") && err.contains("// allow: read <path>"),
+        err.contains("a.mr:2    Read files") && err.contains("// allow: read args"),
         "{err}"
     );
 
-    let (code, out, _) = folder.tool(&["run", "--allow", "read ./", "a.mr"]);
+    let (code, out, _) = folder.run(&["--allow", "read ./", "a.mr"]);
     assert_eq!(code, 0);
     assert!(out.starts_with("started\nimport sys"), "{out}");
 }
@@ -88,7 +96,7 @@ fn reads_stay_inside_the_declared_folder() {
         .write("inside.txt", "secret")
         .write("out/no.txt", "secret");
     std::os::unix::fs::symlink("../out/no.txt", folder.0.join("in/link")).unwrap();
-    let (code, out, _) = folder.tool(&["run", "p.mr", "in/../in/ok.txt"]);
+    let (code, out, _) = folder.run(&["p.mr", "in/../in/ok.txt"]);
     assert_eq!((code, out.as_str()), (0, "fine\n"));
     let absolute = folder.0.join("out/no.txt").display().to_string();
     for path in [
@@ -98,7 +106,7 @@ fn reads_stay_inside_the_declared_folder() {
         "in/no/../../out/no.txt",
         &absolute,
     ] {
-        let (code, out, err) = folder.tool(&["run", "p.mr", path]);
+        let (code, out, err) = folder.run(&["p.mr", path]);
         assert_eq!((code, out.as_str()), (1, ""), "{path}");
         assert!(
             err.contains("outside this program's permissions"),
@@ -119,8 +127,8 @@ fn args_scope_covers_only_named_files() {
             "// allow: read args\nimport sys\npub fn main(args: List<String>) \
              -> Result<String, String> { sys.read_text(\"b.txt\") }\n",
         );
-    assert_eq!(folder.tool(&["run", "p.mr", "a.txt"]).1, "A\n");
-    let (code, out, _) = folder.tool(&["run", "sneaky.mr", "a.txt"]);
+    assert_eq!(folder.run(&["p.mr", "a.txt"]).1, "A\n");
+    let (code, out, _) = folder.run(&["sneaky.mr", "a.txt"]);
     assert_eq!((code, out.as_str()), (1, ""));
 }
 
@@ -139,7 +147,7 @@ fn writes_cannot_leave_through_a_dangling_link() {
             "w.mr",
             &format!("// allow: write ./in\nimport sys\npub fn main() -> Result<Unit, String> {{ sys.{call} }}\n"),
         );
-        assert_eq!(folder.tool(&["run", "w.mr"]).0, 1, "{call}");
+        assert_eq!(folder.run(&["w.mr"]).0, 1, "{call}");
         assert!(!folder.0.join("out/new").exists(), "{call}");
     }
     folder.write(
@@ -147,7 +155,7 @@ fn writes_cannot_leave_through_a_dangling_link() {
         "// allow: write ./in\nimport sys\npub fn main() -> Result<Unit, String> {\n    \
          sys.write_text(\"in/new.txt\", \"one\")?\n    sys.append_text(\"in/new.txt\", \"two\")\n}\n",
     );
-    assert_eq!(folder.tool(&["run", "w.mr"]).0, 0);
+    assert_eq!(folder.run(&["w.mr"]).0, 0);
     assert_eq!(
         fs::read_to_string(folder.0.join("in/new.txt")).unwrap(),
         "onetwo"
@@ -165,9 +173,9 @@ fn env_and_exec_allow_only_the_named_ones() {
          if args.contains(\"ls\") { let _ = sys.exec(\"ls\", [], \"\")? }\n    \
          let done = sys.exec(\"echo\", [\"hi\"], \"\")?\n    sys.print(done.stdout)\n    Ok(())\n}\n",
     );
-    assert_eq!(folder.tool(&["run", "p.mr"]).1, "hi\n");
+    assert_eq!(folder.run(&["p.mr"]).1, "hi\n");
     for arg in ["home", "ls"] {
-        let (code, out, err) = folder.tool(&["run", "p.mr", arg]);
+        let (code, out, err) = folder.run(&["p.mr", arg]);
         assert_eq!((code, out.as_str()), (1, ""), "{arg}: {err}");
     }
 }
@@ -188,7 +196,7 @@ fn built_apps_run_alone_with_fixed_permissions() {
         .write("b.txt", "B");
     let (code, out, err) = folder.tool(&["build", "-o", "app", "src/p.mr"]);
     assert_eq!(code, 0, "{err}");
-    assert!(out.contains("read files: ./in"), "{out}");
+    assert!(out.contains("on    Read files     \"./in\""), "{out}");
     fs::remove_dir_all(folder.0.join("src")).unwrap();
 
     let app = folder.0.join("app");
@@ -199,13 +207,13 @@ fn built_apps_run_alone_with_fixed_permissions() {
     let (code, out, _) = folder.tool(&["show", "app"]);
     assert_eq!(code, 0);
     assert!(
-        out.contains("read files: ./in") && !out.contains("WARNING"),
+        out.contains("on    Read files     \"./in\"") && !out.contains("did not build"),
         "{out}"
     );
     let mut changed = fs::read(&app).unwrap();
     changed[100] ^= 1;
     fs::write(folder.0.join("fake"), changed).unwrap();
-    assert!(folder.tool(&["show", "fake"]).1.contains("WARNING"));
+    assert!(folder.tool(&["show", "fake"]).1.contains("did not build"));
 
     folder
         .write("p.mr", "pub fn main() {}\n")
@@ -224,14 +232,118 @@ fn exit_codes_and_results_reach_the_shell() {
             "() -> Result<Unit, String> { Err(\"no\") }",
             1,
             "",
-            "error: no\n",
+            "  Error  no\n",
         ),
     ] {
         folder.write("e.mr", &format!("import sys\npub fn main{body}\n"));
         assert_eq!(
-            folder.tool(&["run", "e.mr"]),
+            folder.run(&["e.mr"]),
             (code, out.into(), err.into()),
             "{body}"
         );
     }
+}
+
+const REPORT: &str = "\
+// allow: read args because it counts lines
+// optional: exec echo because it adds a greeting
+import besuch
+import sys
+
+pub fn main(args: List<String>) -> Result<Unit, String> {
+    let hello = match sys.exec(\"echo\", [\"hello\"], \"\") {
+        Ok(done) => done.stdout.trim(),
+        Err(why) => why,
+    }
+    let on = besuch.allowed(\"exec echo\")
+    sys.println(f\"{hello}, asked: {on}\")
+    for path in args { sys.println(sys.read_text(path)?) }
+    Ok(())
+}
+";
+
+#[test]
+fn a_blocked_part_fails_softly_and_the_rest_runs() {
+    let folder = Folder::new("blocked");
+    folder.write("r.mr", REPORT).write("a.txt", "A");
+    assert_eq!(folder.run(&["r.mr", "a.txt"]).1, "hello, asked: true\nA\n");
+    let (code, out, err) = folder.run(&["--block", "exec echo", "r.mr", "a.txt"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(out, "`exec echo` is blocked, asked: false\nA\n");
+    let (code, _, err) = folder.run(&["--block", "exec git", "r.mr"]);
+    assert_eq!(code, 2);
+    assert!(err.contains("does not ask for it"), "{err}");
+
+    let (code, out, _) = folder.tool(&["build", "--block", "exec echo", "-o", "app", "r.mr"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("off   Run program    \"echo\""), "{out}");
+    let out = text(&folder.command(folder.0.join("app"), &["a.txt"])).1;
+    assert_eq!(out, "`exec echo` is blocked, asked: false\nA\n");
+}
+
+#[test]
+fn dangerous_scripts_wait_for_a_person() {
+    let folder = Folder::new("levels");
+    folder.write("r.mr", REPORT).write(
+        "hello.mr",
+        "import sys\npub fn main() { sys.println(\"hi\") }\n",
+    );
+    // Print-only scripts need no answer, and a pipe sees nothing but their output.
+    assert_eq!(
+        folder.tool(&["run", "hello.mr"]),
+        (0, "hi\n".into(), String::new())
+    );
+    for options in [&["run"][..], &["run", "-y"], &["run", "--accept", "low"]] {
+        let (code, out, err) = folder.tool(&[options, &["r.mr"]].concat());
+        assert_eq!((code, out.as_str()), (2, ""), "{options:?}");
+        assert!(
+            err.contains("■■■■□  High")
+                && err.contains("Not run.")
+                && err.contains("--accept high"),
+            "{err}"
+        );
+    }
+    // Without the program it rates low, which --yes covers.
+    let (code, _, err) = folder.tool(&["run", "-y", "--block", "exec echo", "r.mr"]);
+    assert_eq!(code, 0, "{err}");
+}
+
+#[test]
+fn writing_a_project_does_not_include_its_git_folder() {
+    let folder = Folder::new("git");
+    folder.write(".git/config", "old").write(
+        "w.mr",
+        "// allow: write ./\nimport sys\npub fn main(args: List<String>) -> Result<Unit, String> \
+         { sys.write_text(args[0], \"new\") }\n",
+    );
+    assert_eq!(folder.run(&["w.mr", "a.txt"]).0, 0);
+    assert_eq!(folder.run(&["w.mr", ".git/config"]).0, 1);
+    assert_eq!(
+        fs::read_to_string(folder.0.join(".git/config")).unwrap(),
+        "old"
+    );
+}
+
+#[test]
+fn pipes_get_plain_text_from_the_kit() {
+    let folder = Folder::new("kit");
+    folder.write(
+        "k.mr",
+        "import sys\nimport ui\npub fn main() {\n    ui.status(\"working\")\n    \
+         sys.println(ui.heading(\"Report\", \"2 files\"))\n    \
+         sys.println(ui.bar(50, 4, \"done\"))\n    sys.println(f\"{ui.width()}\")\n}\n",
+    );
+    let expected = "  Report  2 files\n  ━━──  50% done\n80\n";
+    assert_eq!(
+        folder.tool(&["run", "k.mr"]),
+        (0, expected.into(), String::new())
+    );
+    let colored = Command::new(TOOL)
+        .args(["run", "k.mr"])
+        .current_dir(&folder.0)
+        .env("CLICOLOR_FORCE", "1")
+        .env_remove("NO_COLOR")
+        .output()
+        .unwrap();
+    assert!(text(&colored).1.contains("\u{1b}[1mReport"));
 }

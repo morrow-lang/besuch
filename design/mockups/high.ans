@@ -1,0 +1,12 @@
+  [1;38;2;232;237;244mbesuch[0m  github.com/linnea/fieldnotes/report.mr[38;2;161;175;194m@a819dada78[0m
+
+    [1;38;2;232;237;244mon [0m   Read files     files named on the command line        [38;2;161;175;194mreport.mr:12[0m
+          [38;2;161;175;194mAuthor  “it counts lines in these files”[0m
+  [1;38;2;97;218;202m›[0m [1;38;2;232;237;244mon [0m   Run program    "git"  [38;2;161;175;194moptional[0m                        [38;2;161;175;194mreport.mr:31[0m
+          [38;2;161;175;194mAuthor  “it shows who changed each file”[0m
+
+  [1;38;2;255;137;127m■■■■□  High[0m         Git can run commands with your account’s access.
+         [1;38;2;232;237;244mWorst case[0m   A command could send your files to someone else.
+
+  [1;38;2;97;218;202m↑↓[0m move    [1;38;2;97;218;202mSpace[0m toggle    [1;38;2;97;218;202mEsc[0m cancel
+  Type [1;38;2;232;237;244mrun[0m and press [1;38;2;232;237;244mEnter[0m to allow this.  [1;38;2;97;218;202m›[0m

@@ -3,12 +3,19 @@ schema_version = 1
 id = "01MB29EJMWWMD8QE9BZHN679F7"
 title = "Declare permissions in script comments"
 date = "2026-12-30"
-status = "proposed"
+status = "accepted"
 tags = ["permissions"]
 +++
-## Proposal
+## Decision
 
-Declare permissions as `// allow: <kind> [scope]` comments at the top of the script. Refuse a script whose code can reach a kind of access it does not declare.
+Declare permissions in comments at the top of the script. Refuse a script whose code can reach a kind of access it does not declare.
+
+```text
+// allow: read args because it counts lines in these files
+// optional: exec git because it shows who changed each file
+```
+
+`optional` means that the script also works without this access. The text after `because` is the author's own explanation. Besuch always shows it as a quote from the author. Niklas asked for optional parts on 2026-12-30.
 
 ## Why
 
@@ -19,4 +26,5 @@ A separate manifest file would need a second download and could be missed. Comma
 ## Consequences
 
 - Morrow itself treats the lines as ordinary comments, so scripts still work with `morrow test`.
+- A script asks `besuch.allowed("exec git")` to find out whether an optional permission is on.
 - Scripts written for `morrow run` need the lines added, or `--allow` when run.

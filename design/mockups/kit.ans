@@ -1,0 +1,12 @@
+  [1;38;2;232;237;244mLine report[0m  [38;2;161;175;194m2 files[0m
+
+  [38;2;161;175;194mFile[0m           [38;2;161;175;194mLines[0m  [38;2;161;175;194mLast changed by[0m
+  README.md         84  Anika Müller
+  src/main.mr      216  Sam Chen
+
+  [1;38;2;232;237;244mTotal[0m            300
+  [1;38;2;232;237;244mLargest file[0m     src/main.mr
+
+  [1;38;2;232;237;244m━━━━━━━━━━━━━━[0m[38;2;161;175;194m──────[0m  72% of lines in src/main.mr
+
+  [1;38;2;245;191;99mNote[0m  Excludes blank lines.

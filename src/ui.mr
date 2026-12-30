@@ -1,0 +1,202 @@
+//! Building blocks for good-looking command line tools.
+//!
+//! Every function except `status` and `width` returns text to print with `sys.println`.
+//! Besuch picks colors that suit the person's terminal, and removes them in a pipe.
+
+/// Where a column's text sits.
+pub enum Align {
+    Left,
+    Right,
+}
+
+/// What a notice is about.
+pub enum Tone {
+    Info,
+    Note,
+    Error,
+}
+
+/// One table column.
+pub record Column {
+    title: String,
+    align: Align = Align::Left,
+}
+
+/// One labelled value.
+pub record Pair {
+    key: String,
+    value: String,
+}
+
+/// A titled group of labelled values, such as the commands of a tool.
+pub record Section {
+    title: String,
+    items: List<Pair>,
+}
+
+/// Show `message` on one line that the next output replaces. An empty text removes it.
+/// Shows nothing in a pipe.
+pub extern fn status(message: String)
+
+/// The width of the terminal in characters, or 80 in a pipe.
+pub extern fn width() -> Int
+
+fn repeat(text: String, count: Int) -> String {
+    let mut out = ""
+    let mut left = count
+    while left > 0 {
+        out = out + text
+        left -= 1
+    }
+    out
+}
+
+fn style(code: String, text: String) -> String {
+    if text.is_empty() { "" } else { f"\u{1b}[{code}m{text}\u{1b}[0m" }
+}
+
+fn bold(text: String) -> String { style("1", text) }
+
+fn detail(text: String) -> String { style("90", text) }
+
+fn longest(items: List<String>) -> Int {
+    let mut most = 0
+    for item in items {
+        if item.char_len() > most {
+            most = item.char_len()
+        }
+    }
+    most
+}
+
+/// A title with an optional quiet remark.
+pub fn heading(title: String, remark: String) -> String {
+    if remark.is_empty() { "  " + bold(title) } else { "  " + bold(title) + "  " + detail(remark) }
+}
+
+/// Labelled values below each other.
+pub fn facts(items: List<Pair>) -> String {
+    let mut wide = 15
+    let keys = longest(items.map(|item| item.key))
+    if keys > wide {
+        wide = keys
+    }
+    items.map(|item| "  " + bold(item.key) + repeat(" ", wide - item.key.char_len() + 2) + item.value).join("\n")
+}
+
+/// Rows below column titles. Shows each row as labelled values when the terminal is too narrow.
+pub fn table(columns: List<Column>, rows: List<List<String>>) -> String {
+    let mut widths: List<Int> = []
+    let mut total = 2
+    for i, column in columns {
+        let cells = rows.map(|row| row.get(i).unwrap_or(""))
+        let mut wide = longest(cells)
+        if column.title.char_len() > wide {
+            wide = column.title.char_len()
+        }
+        widths.push(wide)
+        total += wide + 2
+    }
+    if total > width() + 1 {
+        return rows.map(
+            |row| {
+                let mut items: List<Pair> = []
+                for i, column in columns {
+                    items.push(Pair(key: column.title, value: row.get(i).unwrap_or("")))
+                }
+                facts(items)
+            },
+        ).join("\n\n")
+    }
+    let mut lines = [table_line(columns, widths, columns.map(|column| column.title), true)]
+    for row in rows {
+        lines.push(table_line(columns, widths, row, false))
+    }
+    lines.join("\n")
+}
+
+fn table_line(columns: List<Column>, widths: List<Int>, cells: List<String>, title: Bool) -> String {
+    let mut line = ""
+    let mut owed = 2
+    for i, column in columns {
+        let cell = cells.get(i).unwrap_or("")
+        let space = widths[i] - cell.char_len()
+        let before = match column.align {
+            Align::Left => 0,
+            Align::Right => space,
+        }
+        if !cell.is_empty() {
+            line = line + repeat(" ", owed + before) + if title { detail(cell) } else { cell }
+            owed = 2 + space - before
+        } else {
+            owed = owed + widths[i] + 2
+        }
+    }
+    line
+}
+
+/// A filled bar for a share of 100, with the number and a label. Leaves the bar out when the
+/// terminal is too narrow for it.
+pub fn bar(percent: Int, cells: Int, label: String) -> String {
+    let share = if percent < 0 { 0 } else if percent > 100 { 100 } else { percent }
+    let size = if cells < 1 { 1 } else if cells > 60 { 60 } else { cells }
+    let filled = (share * size + 50) / 100
+    let text = f"  {share}% {label}"
+    if text.char_len() + size + 2 > width() {
+        return text
+    }
+    "  " + bold(repeat("━", filled)) + detail(repeat("─", size - filled)) + text
+}
+
+/// A short message that stands out.
+pub fn notice(tone: Tone, message: String) -> String {
+    let label = match tone {
+        Tone::Info => bold("Info"),
+        Tone::Note => style("1;33", "Note"),
+        Tone::Error => style("1;31", "Error"),
+    }
+    "  " + label + "  " + message
+}
+
+/// An overview screen: what the tool is for, then its commands, options or examples.
+pub fn overview(name: String, summary: String, sections: List<Section>) -> String {
+    let mut wide = 0
+    for section in sections {
+        let keys = longest(section.items.map(|item| item.key))
+        if keys > wide {
+            wide = keys
+        }
+    }
+    let mut lines = [heading(name, "") + "  " + summary]
+    for section in sections {
+        lines.push("")
+        lines.push("  " + bold(section.title))
+        for item in section.items {
+            let gap = repeat(" ", wide - item.key.char_len() + 2)
+            lines.push("    " + style("1;36", item.key) + if item.value.is_empty() { "" } else { gap + item.value })
+        }
+    }
+    lines.join("\n")
+}
+
+test "tables align and leave no space at line ends" {
+    mock width = || 80
+    let columns = [Column(title: "File"), Column(title: "Lines", align: Align::Right), Column(title: "By")]
+    let out = table(columns, [["a.md", "84", "Ada"], ["long.mr", "2", ""]])
+    let lines = out.split("\n")
+    assert_eq(lines[1], "  a.md        84  Ada")
+    assert_eq(lines[2], "  long.mr      2")
+}
+
+test "narrow terminals get labelled values" {
+    mock width = || 10
+    let out = table([Column(title: "File"), Column(title: "Lines")], [["a.md", "84"]])
+    assert(out.contains("File") && out.contains("\n"))
+}
+
+test "bars stay in range" {
+    mock width = || 30
+    assert(bar(250, 10, "done").contains("100% done"))
+    assert(bar(-5, 0, "done").contains("0% done"))
+    assert_eq(bar(50, 20, "of everything"), "  50% of everything")
+}

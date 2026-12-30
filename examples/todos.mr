@@ -1,7 +1,7 @@
 // allow: read args
 /// Count the open TODO notes in the files you name.
 ///
-///     morrow-tool run examples/todos.mr src/host.rs src/plan.rs
+///     besuch run examples/todos.mr src/host.rs src/plan.rs
 
 import sys
 

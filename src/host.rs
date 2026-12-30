@@ -3,23 +3,25 @@
 //! Adapted from `morrow run` in the Morrow CLI. A denied call stops the script, so a script
 //! cannot probe what it is not allowed to see.
 
+use std::collections::BTreeSet;
 use std::fs;
-use std::io::{self, BufRead as _, IsTerminal as _, Read, Write as _};
+use std::io::{self, BufRead as _, Read, Write as _};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use morrow::{Host, HostCtx, HostError, HostValue, Limits, Program, RenderOptions, TrapKind, Vm};
 
-use crate::permissions::{ANY, ARGS, Kind, Permissions};
+use crate::output::{Output, Stream, width};
+use crate::permissions::{ANY, ARGS, Decision, Kind, Permissions, Rule};
 use crate::plan::main_args;
-use crate::text::terminal;
 
-/// Module name of the host interface.
-pub const SYS_MODULE: &str = "sys";
-
-/// Morrow source that `import sys` resolves to.
-pub const SYS_INTERFACE: &str = include_str!("sys.mr");
+/// Modules that Besuch provides, with their Morrow source.
+pub const MODULES: [(&str, &str); 3] = [
+    ("sys", include_str!("sys.mr")),
+    ("ui", include_str!("ui.mr")),
+    ("besuch", include_str!("besuch.mr")),
+];
 
 /// Stops endless loops. A busy loop took about 5 seconds to reach this on a 2026 desktop.
 const FUEL: u64 = 200_000_000;
@@ -50,78 +52,103 @@ pub enum SysFn {
     Env,
     Exec,
     NowMs,
+    Allowed,
+    Status,
+    Width,
 }
 
-const SYS_FNS: [(&str, SysFn, Option<Kind>); 19] = [
-    ("args", SysFn::Args, None),
-    ("print", SysFn::Print, None),
-    ("println", SysFn::Println, None),
-    ("eprint", SysFn::Eprint, None),
-    ("eprintln", SysFn::Eprintln, None),
-    ("exit", SysFn::Exit, None),
-    ("read_stdin", SysFn::ReadStdin, Some(Kind::Stdin)),
-    ("read_line", SysFn::ReadLine, Some(Kind::Stdin)),
-    ("cwd", SysFn::Cwd, Some(Kind::Read)),
-    ("read_text", SysFn::ReadText, Some(Kind::Read)),
-    ("list_dir", SysFn::ListDir, Some(Kind::Read)),
-    ("path_kind", SysFn::PathKind, Some(Kind::Read)),
-    ("write_text", SysFn::WriteText, Some(Kind::Write)),
-    ("append_text", SysFn::AppendText, Some(Kind::Write)),
-    ("make_dir", SysFn::MakeDir, Some(Kind::Write)),
-    ("remove", SysFn::Remove, Some(Kind::Write)),
-    ("env", SysFn::Env, Some(Kind::Env)),
-    ("exec", SysFn::Exec, Some(Kind::Exec)),
-    ("now_ms", SysFn::NowMs, Some(Kind::Clock)),
+const SYS_FNS: [(&str, SysFn, Option<Kind>); 22] = [
+    ("sys.args", SysFn::Args, None),
+    ("sys.print", SysFn::Print, None),
+    ("sys.println", SysFn::Println, None),
+    ("sys.eprint", SysFn::Eprint, None),
+    ("sys.eprintln", SysFn::Eprintln, None),
+    ("sys.exit", SysFn::Exit, None),
+    ("sys.read_stdin", SysFn::ReadStdin, Some(Kind::Stdin)),
+    ("sys.read_line", SysFn::ReadLine, Some(Kind::Stdin)),
+    ("sys.cwd", SysFn::Cwd, Some(Kind::Read)),
+    ("sys.read_text", SysFn::ReadText, Some(Kind::Read)),
+    ("sys.list_dir", SysFn::ListDir, Some(Kind::Read)),
+    ("sys.path_kind", SysFn::PathKind, Some(Kind::Read)),
+    ("sys.write_text", SysFn::WriteText, Some(Kind::Write)),
+    ("sys.append_text", SysFn::AppendText, Some(Kind::Write)),
+    ("sys.make_dir", SysFn::MakeDir, Some(Kind::Write)),
+    ("sys.remove", SysFn::Remove, Some(Kind::Write)),
+    ("sys.env", SysFn::Env, Some(Kind::Env)),
+    ("sys.exec", SysFn::Exec, Some(Kind::Exec)),
+    ("sys.now_ms", SysFn::NowMs, Some(Kind::Clock)),
+    ("besuch.allowed", SysFn::Allowed, None),
+    ("ui.status", SysFn::Status, None),
+    ("ui.width", SysFn::Width, None),
 ];
 
 /// The function behind a name such as `sys.read_text`, and the permission it needs.
 pub fn lookup(qualified: &str) -> Option<(SysFn, Option<Kind>)> {
-    let name = qualified.strip_prefix(SYS_MODULE)?.strip_prefix('.')?;
     SYS_FNS
         .iter()
-        .find(|(known, _, _)| *known == name)
+        .find(|(known, _, _)| *known == qualified)
         .map(|(_, func, kind)| (*func, *kind))
 }
 
-/// Run `main` and return the process exit code.
-pub fn execute(program: &Program, permissions: &Permissions, args: Vec<String>) -> u8 {
+/// How a run ended.
+#[derive(Debug, Default)]
+pub struct Finished {
+    /// The process exit code.
+    pub code: u8,
+    /// Blocked permissions that the script tried to use.
+    pub blocked: BTreeSet<Rule>,
+}
+
+/// Run `main`.
+pub fn execute(program: &Program, decision: &Decision, args: Vec<String>) -> Finished {
+    let mut output = Output::new();
     let Some((entry, _)) = program.find_export("main") else {
-        return fail("the program has no `main`");
+        return failed(&mut output, "the program has no `main`");
     };
     let values = main_args(program, &args);
-    let mut host = match SysHost::new(program, permissions, args) {
+    let mut host = match SysHost::new(program, decision, args) {
         Ok(host) => host,
-        Err(err) => return fail(&err),
+        Err(err) => return failed(&mut output, &err),
     };
     let limits = Limits {
         fuel: FUEL,
         memory_bytes: MEMORY,
         call_depth: DEPTH,
     };
-    match Vm::new().call(program, &mut host, entry, &values, limits) {
-        Ok(outcome) => print_result(&outcome.value),
+    let code = match Vm::new().call(program, &mut host, entry, &values, limits) {
+        Ok(outcome) => print_result(&mut host.output, &outcome.value),
         Err(trap) => {
             if let Some(code) = host.exit_code.filter(|_| trap.kind == TrapKind::HostError) {
-                return u8::try_from(code).unwrap_or(1);
+                u8::try_from(code).unwrap_or(1)
+            } else {
+                let text = morrow::render_trap(&trap, None, RenderOptions::plain());
+                host.output.write(Stream::Err, text.trim_end(), true);
+                1
             }
-            let text = morrow::render_trap(&trap, None, RenderOptions::plain());
-            write_out(io::stderr().lock(), &text, !text.ends_with('\n'), true);
-            1
         }
+    };
+    host.output.finish();
+    Finished {
+        code,
+        blocked: host.blocked_used,
     }
 }
 
-fn fail(message: &str) -> u8 {
-    write_out(
-        io::stderr().lock(),
-        &format!("error: {message}"),
-        true,
-        true,
-    );
+fn failed(output: &mut Output, message: &str) -> Finished {
+    Finished {
+        code: fail(output, message),
+        ..Finished::default()
+    }
+}
+
+fn fail(output: &mut Output, message: &str) -> u8 {
+    let message = message.replace('\n', "\n         ");
+    let text = format!("  \u{1b}[1;31mError\u{1b}[0m  {message}");
+    output.write(Stream::Err, &text, true);
     1
 }
 
-fn print_result(value: &HostValue) -> u8 {
+fn print_result(output: &mut Output, value: &HostValue) -> u8 {
     if let HostValue::Variant {
         type_name,
         variant_name,
@@ -132,59 +159,163 @@ fn print_result(value: &HostValue) -> u8 {
     {
         if variant_name == "Err" {
             return match inner {
-                HostValue::String(message) => fail(message),
-                other => fail(&other.format_canonical()),
+                HostValue::String(message) => fail(output, message),
+                other => fail(output, &other.format_canonical()),
             };
         }
-        return print_result(inner);
+        return print_result(output, inner);
     }
     if !matches!(value, HostValue::Unit) {
-        print_out(&value.format_canonical(), true);
+        output.write(Stream::Out, &value.format_canonical(), true);
     }
     0
 }
 
-/// Where a permission applies.
+/// A permission ready to be checked.
 #[derive(Debug)]
-enum Scope<T> {
+struct Grant {
+    rule: Rule,
+    reach: Reach,
+}
+
+#[derive(Debug)]
+enum Reach {
     Any,
-    Only(Vec<T>),
+    /// Files and folders, by their real location.
+    Paths(Vec<PathBuf>),
+    Name,
+}
+
+impl Grant {
+    fn new(rule: &Rule, args: &[String]) -> Result<Self, String> {
+        let reach = match (rule.kind, rule.scope.as_str()) {
+            (_, ANY) => Reach::Any,
+            (Kind::Read | Kind::Write, scope) => Reach::Paths(real_paths(scope, args)?),
+            _ => Reach::Name,
+        };
+        Ok(Self {
+            rule: rule.clone(),
+            reach,
+        })
+    }
+
+    fn covers_name(&self, kind: Kind, name: &str) -> bool {
+        self.rule.kind == kind && (matches!(self.reach, Reach::Any) || self.rule.scope == name)
+    }
+
+    fn covers_path(&self, kind: Kind, path: &Path) -> bool {
+        self.rule.kind == kind
+            && match &self.reach {
+                Reach::Any => true,
+                Reach::Paths(roots) => roots.iter().any(|root| {
+                    path.strip_prefix(root)
+                        .is_ok_and(|below| kind != Kind::Write || !enters_git(below))
+                }),
+                Reach::Name => false,
+            }
+    }
+}
+
+/// Whether a path leads into a `.git` folder. Git runs programs it finds there, so changing
+/// a project's files does not include them.
+fn enters_git(below: &Path) -> bool {
+    below
+        .components()
+        .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
+}
+
+/// Why a call cannot go ahead.
+enum Denied {
+    /// The person switched this permission off. The script gets an ordinary error.
+    Blocked(Rule),
+    /// The script never asked for this. The run stops, so it cannot probe further.
+    Outside(HostError),
 }
 
 struct SysHost {
     fns: Vec<Option<(SysFn, Option<Kind>)>>,
     names: Vec<String>,
-    permissions: Permissions,
-    read: Scope<PathBuf>,
-    write: Scope<PathBuf>,
-    env: Scope<String>,
-    exec: Scope<String>,
+    allowed: Vec<Grant>,
+    blocked: Vec<Grant>,
+    blocked_used: BTreeSet<Rule>,
     args: Vec<String>,
     exit_code: Option<i64>,
+    output: Output,
 }
 
 impl SysHost {
-    fn new(
-        program: &Program,
-        permissions: &Permissions,
-        args: Vec<String>,
-    ) -> Result<Self, String> {
+    fn new(program: &Program, decision: &Decision, args: Vec<String>) -> Result<Self, String> {
         let names: Vec<String> = program
             .externs
             .iter()
             .map(|ext| ext.qualified_name.clone())
             .collect();
+        let grants = |rules: &Permissions| {
+            rules
+                .rules()
+                .iter()
+                .map(|rule| Grant::new(rule, &args))
+                .collect::<Result<Vec<_>, _>>()
+        };
         Ok(Self {
             fns: names.iter().map(|name| lookup(name)).collect(),
             names,
-            read: path_scope(permissions, Kind::Read, &args)?,
-            write: path_scope(permissions, Kind::Write, &args)?,
-            env: name_scope(permissions, Kind::Env),
-            exec: name_scope(permissions, Kind::Exec),
-            permissions: permissions.clone(),
+            allowed: grants(&decision.allowed)?,
+            blocked: grants(&decision.blocked)?,
+            blocked_used: BTreeSet::new(),
             args,
             exit_code: None,
+            output: Output::new(),
         })
+    }
+
+    fn decide(
+        &self,
+        name: &str,
+        what: &str,
+        covers: impl Fn(&Grant) -> bool,
+    ) -> Result<(), Denied> {
+        if self.allowed.iter().any(&covers) {
+            return Ok(());
+        }
+        Err(self.blocked.iter().find(|grant| covers(grant)).map_or_else(
+            || Denied::Outside(denied(name, what)),
+            |grant| Denied::Blocked(grant.rule.clone()),
+        ))
+    }
+
+    fn check_kind(&self, name: &str, kind: Kind) -> Result<(), Denied> {
+        self.decide(name, kind.word(), |grant| grant.rule.kind == kind)
+    }
+
+    fn check_name(&self, name: &str, kind: Kind, wanted: &str) -> Result<(), Denied> {
+        self.decide(name, wanted, |grant| grant.covers_name(kind, wanted))
+    }
+
+    /// The real location of `path`, if the script may use it.
+    fn check_path(&self, name: &str, kind: Kind, path: &str) -> Result<PathBuf, Denied> {
+        if path.is_empty() || path.contains('\0') {
+            return Err(Denied::Outside(HostError::new(format!(
+                "{name}: invalid path `{path}`"
+            ))));
+        }
+        let any = |grant: &Grant| grant.rule.kind == kind && matches!(grant.reach, Reach::Any);
+        if self.allowed.iter().any(any) {
+            return Ok(PathBuf::from(path));
+        }
+        let real = resolve(Path::new(path)).ok_or_else(|| Denied::Outside(denied(name, path)))?;
+        self.decide(name, path, |grant| grant.covers_path(kind, &real))?;
+        Ok(real)
+    }
+
+    fn check_file(&self, name: &str, path: &str) -> Result<PathBuf, Denied> {
+        let last = Path::new(path).components().next_back();
+        if !matches!(last, Some(Component::Normal(_))) {
+            return Err(Denied::Outside(HostError::new(format!(
+                "{name}: `{path}` does not name a file"
+            ))));
+        }
+        self.check_path(name, Kind::Write, path)
     }
 
     fn dispatch(
@@ -193,30 +324,59 @@ impl SysHost {
         name: &str,
         args: &[HostValue],
         ctx: &mut HostCtx<'_>,
-    ) -> Result<HostValue, HostError> {
+    ) -> Result<HostValue, Denied> {
         match func {
             SysFn::Args => Ok(HostValue::List(
                 self.args.iter().cloned().map(HostValue::String).collect(),
             )),
-            SysFn::Print | SysFn::Println => {
+            SysFn::Print | SysFn::Println | SysFn::Eprint | SysFn::Eprintln => {
                 let text = str_arg(args, 0, name)?;
                 charge(ctx, text.len())?;
-                print_out(text, func == SysFn::Println);
+                let stream = if matches!(func, SysFn::Print | SysFn::Println) {
+                    Stream::Out
+                } else {
+                    Stream::Err
+                };
+                let newline = matches!(func, SysFn::Println | SysFn::Eprintln);
+                self.output.write(stream, text, newline);
                 Ok(HostValue::Unit)
             }
-            SysFn::Eprint | SysFn::Eprintln => {
+            SysFn::Status => {
                 let text = str_arg(args, 0, name)?;
                 charge(ctx, text.len())?;
-                let stream = io::stderr().lock();
-                let filter = stream.is_terminal();
-                write_out(stream, text, func == SysFn::Eprintln, filter);
+                self.output.status(text);
                 Ok(HostValue::Unit)
             }
+            SysFn::Width => Ok(HostValue::Int(width().into())),
             SysFn::Exit => {
                 self.exit_code = Some(int_arg(args, 0, name)?);
-                Err(HostError::new("exit"))
+                Err(HostError::new("exit").into())
             }
+            SysFn::Allowed => {
+                let text = str_arg(args, 0, name)?;
+                let rule = Rule::parse(text)
+                    .map_err(|err| Denied::Outside(HostError::new(format!("{name}: {err}"))))?;
+                let on = self
+                    .allowed
+                    .iter()
+                    .any(|grant| grant.rule == rule || grant.covers_name(rule.kind, &rule.scope));
+                Ok(HostValue::Bool(on))
+            }
+            _ => self.access(func, name, args, ctx),
+        }
+    }
+
+    /// The functions that need permission.
+    fn access(
+        &mut self,
+        func: SysFn,
+        name: &str,
+        args: &[HostValue],
+        ctx: &mut HostCtx<'_>,
+    ) -> Result<HostValue, Denied> {
+        match func {
             SysFn::ReadStdin => {
+                self.check_kind(name, Kind::Stdin)?;
                 let mut bytes = Vec::new();
                 let read = io::stdin()
                     .lock()
@@ -225,30 +385,37 @@ impl SysHost {
                 charge(ctx, bytes.len())?;
                 Ok(text_result("stdin", read.map(|_| bytes)))
             }
-            SysFn::ReadLine => read_line(ctx),
-            SysFn::Cwd => Ok(std::env::current_dir().map_or_else(
-                |err| err_value(format!("cannot read the current folder: {err}")),
-                |dir| ok_value(HostValue::String(dir.to_string_lossy().into_owned())),
-            )),
+            SysFn::ReadLine => {
+                self.check_kind(name, Kind::Stdin)?;
+                self.output.status("");
+                Ok(read_line(ctx)?)
+            }
+            SysFn::Cwd => {
+                self.check_kind(name, Kind::Read)?;
+                Ok(std::env::current_dir().map_or_else(
+                    |err| err_value(format!("cannot read the current folder: {err}")),
+                    |dir| ok_value(HostValue::String(dir.to_string_lossy().into_owned())),
+                ))
+            }
             SysFn::ReadText => {
                 let path = str_arg(args, 0, name)?;
-                let target = allowed_path(&self.read, name, path)?;
-                read_text(path, &target, ctx)
+                let target = self.check_path(name, Kind::Read, path)?;
+                Ok(read_text(path, &target, ctx)?)
             }
             SysFn::ListDir => {
                 let path = str_arg(args, 0, name)?;
-                let target = allowed_path(&self.read, name, path)?;
-                list_dir(path, &target, ctx)
+                let target = self.check_path(name, Kind::Read, path)?;
+                Ok(list_dir(path, &target, ctx)?)
             }
             SysFn::PathKind => {
-                let target = allowed_path(&self.read, name, str_arg(args, 0, name)?)?;
+                let target = self.check_path(name, Kind::Read, str_arg(args, 0, name)?)?;
                 Ok(path_kind(&target))
             }
             SysFn::WriteText | SysFn::AppendText => {
                 let path = str_arg(args, 0, name)?;
                 let text = str_arg(args, 1, name)?;
                 charge(ctx, text.len())?;
-                let target = self.write_target(path, name)?;
+                let target = self.check_file(name, path)?;
                 let done = if func == SysFn::WriteText {
                     write_atomic(&target, text)
                 } else {
@@ -258,17 +425,17 @@ impl SysHost {
             }
             SysFn::MakeDir => {
                 let path = str_arg(args, 0, name)?;
-                let target = allowed_path(&self.write, name, path)?;
+                let target = self.check_path(name, Kind::Write, path)?;
                 Ok(unit_result(path, fs::create_dir_all(target)))
             }
             SysFn::Remove => {
                 let path = str_arg(args, 0, name)?;
-                let target = self.write_target(path, name)?;
+                let target = self.check_file(name, path)?;
                 Ok(unit_result(path, remove(&target)))
             }
             SysFn::Env => {
                 let var = str_arg(args, 0, name)?;
-                allowed_name(&self.env, name, var)?;
+                self.check_name(name, Kind::Env, var)?;
                 if var.is_empty() || var.contains(['=', '\0']) {
                     return Ok(none_value());
                 }
@@ -281,30 +448,36 @@ impl SysHost {
                 let cmd = str_arg(args, 0, name)?;
                 let child_args = str_list_arg(args, 1, name)?;
                 let input = str_arg(args, 2, name)?;
-                allowed_name(&self.exec, name, cmd)?;
+                self.check_name(name, Kind::Exec, cmd)?;
                 charge(ctx, input.len())?;
-                exec(cmd, &child_args, input, ctx)
+                Ok(exec(cmd, &child_args, input, ctx)?)
             }
-            SysFn::NowMs => Ok(HostValue::Int(
-                SystemTime::now()
+            SysFn::NowMs => {
+                self.check_kind(name, Kind::Clock)?;
+                let now = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .ok()
-                    .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
-                    .unwrap_or_default(),
-            )),
+                    .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok());
+                Ok(HostValue::Int(now.unwrap_or_default()))
+            }
+            _ => Err(HostError::new(format!("`{name}` is not available")).into()),
         }
     }
+}
 
-    fn write_target(&self, path: &str, name: &str) -> Result<PathBuf, HostError> {
-        if !matches!(
-            Path::new(path).components().next_back(),
-            Some(Component::Normal(_))
-        ) {
-            return Err(HostError::new(format!(
-                "{name}: `{path}` does not name a file"
-            )));
-        }
-        allowed_path(&self.write, name, path)
+impl From<HostError> for Denied {
+    fn from(err: HostError) -> Self {
+        Self::Outside(err)
+    }
+}
+
+/// What a function returns when its permission is switched off: its normal way to fail.
+fn blocked_value(func: SysFn, rule: &Rule) -> HostValue {
+    match func {
+        SysFn::ReadLine | SysFn::Env => none_value(),
+        SysFn::PathKind => variant("sys.PathKind", "Missing", Vec::new()),
+        SysFn::NowMs => HostValue::Int(0),
+        _ => err_value(format!("`{rule}` is blocked")),
     }
 }
 
@@ -317,49 +490,35 @@ impl Host for SysHost {
     ) -> Result<HostValue, HostError> {
         let idx = usize::try_from(extern_idx).unwrap_or(usize::MAX);
         let name = self.names.get(idx).cloned().unwrap_or_default();
-        let Some((func, kind)) = self.fns.get(idx).copied().flatten() else {
+        let Some((func, _)) = self.fns.get(idx).copied().flatten() else {
             return Err(HostError::new(format!("`{name}` is not available")));
         };
-        if let Some(kind) = kind
-            && !self.permissions.has(kind)
-        {
-            return Err(HostError::new(format!(
-                "{name}: this program has no `{}` permission",
-                kind.word()
-            )));
-        }
-        self.dispatch(func, &name, args, ctx)
-    }
-}
-
-fn path_scope(
-    permissions: &Permissions,
-    kind: Kind,
-    args: &[String],
-) -> Result<Scope<PathBuf>, String> {
-    let mut roots = Vec::new();
-    for scope in permissions.scopes(kind) {
-        match scope {
-            ANY => return Ok(Scope::Any),
-            // An argument that is no usable path is simply not granted.
-            ARGS => roots.extend(
-                args.iter()
-                    .filter(|arg| !arg.is_empty() && !arg.contains('\0'))
-                    .filter_map(|arg| resolve(Path::new(arg))),
-            ),
-            path => {
-                let path = expand_home(path)?;
-                roots.push(resolve(&path).ok_or_else(|| {
-                    format!(
-                        "cannot resolve the `{}` folder `{}`",
-                        kind.word(),
-                        path.display()
-                    )
-                })?);
+        match self.dispatch(func, &name, args, ctx) {
+            Ok(value) => Ok(value),
+            Err(Denied::Outside(err)) => Err(err),
+            Err(Denied::Blocked(rule)) => {
+                let value = blocked_value(func, &rule);
+                self.blocked_used.insert(rule);
+                Ok(value)
             }
         }
     }
-    Ok(Scope::Only(roots))
+}
+
+/// The real locations a file rule covers.
+pub fn real_paths(scope: &str, args: &[String]) -> Result<Vec<PathBuf>, String> {
+    if scope == ARGS {
+        // An argument that is no usable path is simply not covered.
+        return Ok(args
+            .iter()
+            .filter(|arg| !arg.is_empty() && !arg.contains('\0'))
+            .filter_map(|arg| resolve(Path::new(arg)))
+            .collect());
+    }
+    let path = expand_home(scope)?;
+    resolve(&path)
+        .map(|real| vec![real])
+        .ok_or_else(|| format!("cannot tell where `{}` leads", path.display()))
 }
 
 fn expand_home(path: &str) -> Result<PathBuf, String> {
@@ -374,36 +533,6 @@ fn expand_home(path: &str) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("cannot find your home folder for `{path}`"))
 }
 
-fn name_scope(permissions: &Permissions, kind: Kind) -> Scope<String> {
-    let names: Vec<String> = permissions.scopes(kind).map(String::from).collect();
-    if names.iter().any(|name| name == ANY) {
-        Scope::Any
-    } else {
-        Scope::Only(names)
-    }
-}
-
-fn allowed_name(scope: &Scope<String>, name: &str, wanted: &str) -> Result<(), HostError> {
-    match scope {
-        Scope::Only(names) if !names.iter().any(|known| known == wanted) => {
-            Err(denied(name, wanted))
-        }
-        _ => Ok(()),
-    }
-}
-
-fn allowed_path(scope: &Scope<PathBuf>, name: &str, path: &str) -> Result<PathBuf, HostError> {
-    if path.is_empty() || path.contains('\0') {
-        return Err(HostError::new(format!("{name}: invalid path `{path}`")));
-    }
-    let Scope::Only(roots) = scope else {
-        return Ok(PathBuf::from(path));
-    };
-    resolve(Path::new(path))
-        .filter(|resolved| roots.iter().any(|root| resolved.starts_with(root)))
-        .ok_or_else(|| denied(name, path))
-}
-
 fn denied(name: &str, what: &str) -> HostError {
     HostError::new(format!(
         "{name}: `{what}` is outside this program's permissions"
@@ -412,13 +541,18 @@ fn denied(name: &str, what: &str) -> HostError {
 
 /// The real location of `path`, which may not exist yet.
 ///
-/// Returns `None` when that location is unclear: `..` below a missing folder, or a symlink
-/// whose target is missing. Creating a file through such a link would write to its target.
-fn resolve(path: &Path) -> Option<PathBuf> {
+/// Returns `None` when that location is unclear, such as `..` below a missing folder.
+pub fn resolve(path: &Path) -> Option<PathBuf> {
+    /// As many links as Linux follows in one path.
+    const MAX_LINKS: u32 = 40;
+    resolve_links(path, MAX_LINKS)
+}
+
+fn resolve_links(path: &Path, links: u32) -> Option<PathBuf> {
+    // `absolute` keeps `..`, which is only safe to apply to a resolved folder.
     let absolute = std::path::absolute(path).ok()?;
     let mut resolved = PathBuf::new();
     let mut exists = true;
-    // `absolute` keeps `..`, which is only safe to apply to a resolved folder.
     for part in absolute.components() {
         match part {
             Component::Prefix(_) | Component::RootDir => resolved.push(part),
@@ -429,20 +563,34 @@ fn resolve(path: &Path) -> Option<PathBuf> {
             Component::ParentDir => return None,
             Component::Normal(name) => {
                 resolved.push(name);
-                if !exists {
-                    continue;
-                }
-                match fs::canonicalize(&resolved) {
-                    Ok(real) => resolved = real,
-                    Err(_) => match fs::symlink_metadata(&resolved) {
-                        Err(err) if err.kind() == io::ErrorKind::NotFound => exists = false,
-                        _ => return None,
-                    },
+                if exists {
+                    exists = follow(&mut resolved, links)?;
                 }
             }
         }
     }
     Some(resolved)
+}
+
+/// Replace `path` with its real location. Returns whether something exists there, or `None`
+/// when the location cannot be determined.
+///
+/// A symlink to a missing file counts as that missing file, because writing through the link
+/// would create it.
+fn follow(path: &mut PathBuf, links: u32) -> Option<bool> {
+    if let Ok(real) = fs::canonicalize(&*path) {
+        *path = real;
+        return Some(true);
+    }
+    let Ok(meta) = fs::symlink_metadata(&*path) else {
+        return Some(false);
+    };
+    if !meta.is_symlink() {
+        return None;
+    }
+    let target = path.parent()?.join(fs::read_link(&*path).ok()?);
+    *path = resolve_links(&target, links.checked_sub(1)?)?;
+    Some(false)
 }
 
 fn read_line(ctx: &mut HostCtx<'_>) -> Result<HostValue, HostError> {
@@ -509,7 +657,7 @@ fn list_dir(path: &str, target: &Path, ctx: &mut HostCtx<'_>) -> Result<HostValu
     let entries = entries
         .into_iter()
         .map(|(name, kind)| HostValue::Record {
-            type_name: format!("{SYS_MODULE}.DirEntry"),
+            type_name: String::from("sys.DirEntry"),
             fields: vec![HostValue::String(name), kind],
         })
         .collect();
@@ -564,7 +712,7 @@ fn remove(target: &Path) -> io::Result<()> {
     }
 }
 
-/// Run `cmd` without a shell and with an empty environment.
+/// Run `cmd` without a shell. It gets none of the person's variables but the search path.
 fn exec(
     cmd: &str,
     argv: &[String],
@@ -574,6 +722,7 @@ fn exec(
     let child = Command::new(cmd)
         .args(argv)
         .env_clear()
+        .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -605,7 +754,7 @@ fn exec(
         )));
     }
     Ok(ok_value(HostValue::Record {
-        type_name: format!("{SYS_MODULE}.ExecResult"),
+        type_name: String::from("sys.ExecResult"),
         fields: vec![
             HostValue::Int(status.code().map_or(-1, i64::from)),
             HostValue::String(String::from_utf8_lossy(&stdout).into_owned()),
@@ -623,22 +772,6 @@ fn read_capped(reader: impl Read) -> (Vec<u8>, bool) {
         let _ = io::copy(&mut limited.into_inner(), &mut io::sink());
     }
     (bytes, over)
-}
-
-fn print_out(text: &str, newline: bool) {
-    let stream = io::stdout().lock();
-    let filter = stream.is_terminal();
-    write_out(stream, text, newline, filter);
-}
-
-fn write_out(mut stream: impl io::Write, text: &str, newline: bool, filter: bool) {
-    let filtered = filter.then(|| terminal(text));
-    // A closed pipe is not the script's fault, and there is nowhere to report it.
-    let _ = stream.write_all(filtered.as_deref().unwrap_or(text).as_bytes());
-    if newline {
-        let _ = stream.write_all(b"\n");
-    }
-    let _ = stream.flush();
 }
 
 fn len_u64(len: usize) -> u64 {

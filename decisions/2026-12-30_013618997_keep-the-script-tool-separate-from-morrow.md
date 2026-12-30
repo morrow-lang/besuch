@@ -18,4 +18,4 @@ Morrow is a language that other programs embed. A tool for sharing scripts needs
 
 - The tool uses the published `morrow-lang` crate.
 - For now it carries an adapted copy of the `sys` host functions from Morrow's command line. A shared crate would remove that copy.
-- The project keeps a placeholder name and stays local until Niklas picks a name.
+- The project is called Besuch, German for a visit. Niklas picked the name on 2026-12-30.

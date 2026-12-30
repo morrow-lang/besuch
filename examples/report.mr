@@ -1,0 +1,76 @@
+// allow: read args because it counts lines in these files
+// optional: exec git because it shows who changed each file last
+
+/// Count the lines in the files you name.
+///
+///     besuch run examples/report.mr README.md src/host.rs
+
+import besuch
+
+import sys
+
+import ui
+
+fn last_author(path: String) -> String {
+    match sys.exec("git", ["log", "-1", "--format=%an", "--", path], "") {
+        Ok(done) => done.stdout.trim(),
+        Err(_) => "",
+    }
+}
+
+fn help() -> String {
+    ui.overview(
+        "report",
+        "Count lines, and see who changed a file last.",
+        [
+            ui.Section(
+                title: "Usage",
+                items: [
+                    ui.Pair(key: "report <file>...", value: "Count the lines in these files"),
+                ],
+            ),
+        ],
+    )
+}
+
+pub fn main(args: List<String>) -> Result<Unit, String> {
+    if args.is_empty() {
+        sys.println(help())
+        return Ok(())
+    }
+
+    let names = besuch.allowed("exec git")
+    let mut rows: List<List<String>> = []
+    let mut total = 0
+    let mut most = 0
+    let mut largest = ""
+    for path in args {
+        ui.status(f"Reading {path}")
+        let lines = sys.read_text(path)?.trim().split("\n").len()
+        total += lines
+        if lines > most {
+            most = lines
+            largest = path
+        }
+        rows.push([path, f"{lines}", if names { last_author(path) } else { "" }])
+    }
+
+    let mut columns = [ui.Column(title: "File"), ui.Column(title: "Lines", align: ui.Align::Right)]
+    if names { columns.push(ui.Column(title: "Last changed by")) }
+
+    sys.println(ui.heading("Line report", f"{args.len()} files"))
+    sys.println("")
+    sys.println(ui.table(columns, rows))
+    sys.println("")
+    sys.println(
+        ui.facts(
+            [
+                ui.Pair(key: "Total", value: f"{total} lines"),
+                ui.Pair(key: "Largest file", value: largest),
+            ],
+        ),
+    )
+    sys.println("")
+    sys.println(ui.bar(most * 100 / total, 20, f"of all lines are in {largest}"))
+    Ok(())
+}

@@ -1,0 +1,5 @@
+  [1;38;2;255;137;127mRefused[0m  ./report.mr can read an undeclared environment variable.
+
+  [38;2;161;175;194mreport.mr:9[0m    Read variable  "LANG"
+
+  No code ran. Remove the call or declare [38;2;161;175;194m"// allow: env LANG"[0m.

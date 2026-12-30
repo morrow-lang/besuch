@@ -1,6 +1,6 @@
 //! Works out what a script can do before any of it runs.
 
-use std::fmt::Write as _;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use morrow::{
@@ -8,33 +8,59 @@ use morrow::{
     TypeTable,
 };
 
-use crate::host::{SYS_INTERFACE, SYS_MODULE, lookup};
-use crate::permissions::{KINDS, Kind, Permissions};
-use crate::text::plain;
+use morrow_bytecode::{Op, decode_inst};
+
+use crate::host::{MODULES, lookup};
+use crate::permissions::{Declaration, Kind, Rule};
+use crate::text::{field, plain};
 
 const ENTRY: &str = "main";
 
-/// A compiled script with its declared permissions checked against its code.
+/// A compiled script and everything it asks for.
 #[derive(Debug)]
 pub struct Plan {
     pub program: Arc<Program>,
-    /// The granted rules, limited to kinds the code can reach.
-    pub permissions: Permissions,
+    /// What the script asks for, limited to kinds its code can reach.
+    pub declared: Vec<Declaration>,
+    /// Where the code uses each kind, such as `report.mr:12`.
+    pub uses: BTreeMap<Kind, Vec<String>>,
     /// SHA-256 over every source file of the script.
     pub hash: String,
 }
 
-/// Compile `entry` and check that every permission its code can reach is declared in its
+/// Why a script cannot run.
+#[derive(Debug)]
+pub enum Refusal {
+    /// The code can reach these kinds without declaring them.
+    Undeclared(BTreeMap<Kind, Vec<String>>),
+    Other(String),
+}
+
+impl From<String> for Refusal {
+    fn from(text: String) -> Self {
+        Self::Other(text)
+    }
+}
+
+/// Compile `entry` and check that every kind of access its code can reach is declared in its
 /// header or in `extra`. `load` returns the source of an imported module.
 pub fn plan(
     entry: &str,
     origin: &str,
-    extra: &Permissions,
+    extra: &[Rule],
     mut load: impl FnMut(&str, usize) -> Result<String, String>,
-) -> Result<Plan, String> {
-    let declared = Permissions::from_source(entry)
-        .map_err(|err| format!("{origin}: {err}"))?
-        .union(extra);
+) -> Result<Plan, Refusal> {
+    let mut declared =
+        Declaration::from_source(entry).map_err(|err| format!("{}: {err}", plain(origin)))?;
+    for rule in extra {
+        if !declared.iter().any(|known| known.rule == *rule) {
+            declared.push(Declaration {
+                rule: rule.clone(),
+                optional: false,
+                reason: None,
+            });
+        }
+    }
     let mut sources = SourceSet::new();
     sources
         .add_with_origin(ENTRY, entry, origin)
@@ -45,60 +71,114 @@ pub fn plan(
         max_total_bytes: 4 << 20,
     };
     let sources = morrow::resolve_imports(sources, ENTRY, limits, |name, max| {
-        if name == SYS_MODULE {
-            Ok(String::from(SYS_INTERFACE))
-        } else {
-            load(name, max)
-        }
+        MODULES
+            .iter()
+            .find(|(known, _)| *known == name)
+            .map_or_else(|| load(name, max), |(_, text)| Ok(String::from(*text)))
     })
     .map_err(|err| plain(&err.render(RenderOptions::plain())))?;
     let hash = hash_sources(&sources);
     let program = compile(&sources)?;
     check_entry(&program)?;
 
-    let mut reached = Vec::new();
     for name in morrow::export_reaches(&program, ENTRY).unwrap_or_default() {
-        let Some((_, kind)) = lookup(&name) else {
-            return Err(format!(
-                "the script calls `{name}`, which this tool does not provide"
-            ));
-        };
-        reached.extend(kind);
+        if lookup(&name).is_none() {
+            return Err(format!("the script calls `{name}`, which Besuch does not provide").into());
+        }
     }
-    let missing: Vec<Kind> = KINDS
-        .into_iter()
-        .filter(|kind| reached.contains(kind) && !declared.has(*kind))
-        .collect();
+    let uses = find_uses(&program, &file_name(origin));
+    let mut missing = uses.clone();
+    missing.retain(|kind, _| !declared.iter().any(|known| known.rule.kind == *kind));
     if !missing.is_empty() {
-        return Err(undeclared(&missing));
+        return Err(Refusal::Undeclared(missing));
     }
     check_interface(&program)?;
+    declared.retain(|declaration| uses.contains_key(&declaration.rule.kind));
     Ok(Plan {
-        permissions: declared.only(|kind| reached.contains(&kind)),
         program,
+        declared,
+        uses,
         hash,
     })
 }
 
-fn undeclared(missing: &[Kind]) -> String {
-    let mut text = String::from("the script can do things it does not declare:\n");
-    for kind in missing {
-        text.push_str("  ");
-        text.push_str(kind.title());
-        text.push('\n');
-    }
-    text.push_str("No code ran. Add these to the top of the script, or pass them with --allow:\n");
-    for kind in missing {
-        let scope = match kind {
-            Kind::Read | Kind::Write => " <path>",
-            Kind::Env => " <VARIABLE>",
-            Kind::Exec => " <program>",
-            Kind::Stdin | Kind::Clock => "",
+/// Every place reachable from `main` that calls a function which needs permission.
+fn find_uses(program: &Program, entry_file: &str) -> BTreeMap<Kind, Vec<String>> {
+    let mut places: BTreeMap<Kind, BTreeSet<(String, u32)>> = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    let mut pending: Vec<u32> = program
+        .find_export(ENTRY)
+        .map(|(idx, _)| idx)
+        .into_iter()
+        .collect();
+    while let Some(func_idx) = pending.pop() {
+        if !seen.insert(func_idx) {
+            continue;
+        }
+        let Some(func) = get(&program.funcs, func_idx) else {
+            continue;
         };
-        let _ = writeln!(text, "  // allow: {}{scope}", kind.word());
+        for offset in 0..func.code_len {
+            let word = func
+                .code_start
+                .checked_add(offset)
+                .and_then(|at| get(&program.code, at));
+            match word.and_then(|word| decode_inst(*word)) {
+                Some((Op::Call, callee)) => pending.push(callee),
+                Some((Op::CallHost, ext)) => {
+                    let kind = get(&program.externs, ext)
+                        .and_then(|ext| lookup(&ext.qualified_name))
+                        .and_then(|(_, kind)| kind);
+                    if let Some(kind) = kind {
+                        let found = places.entry(kind).or_default();
+                        found.extend(source_line(program, entry_file, func_idx, offset));
+                    }
+                }
+                _ => {}
+            }
+        }
     }
-    text.truncate(text.trim_end().len());
-    text
+    places
+        .into_iter()
+        .map(|(kind, found)| {
+            let shown = found
+                .into_iter()
+                .map(|(file, line)| format!("{file}:{line}"));
+            (kind, shown.collect())
+        })
+        .collect()
+}
+
+fn source_line(
+    program: &Program,
+    entry_file: &str,
+    func_idx: u32,
+    pc: u32,
+) -> Option<(String, u32)> {
+    let entry = program
+        .debug_entries
+        .iter()
+        .filter(|entry| entry.func_idx == func_idx && entry.pc <= pc)
+        .max_by_key(|entry| entry.pc)?;
+    let module = get(&program.debug_sources, entry.source_id)?;
+    // The entry is always compiled as `main`, whatever its file is called.
+    let file = if module == ENTRY {
+        entry_file.to_owned()
+    } else {
+        file_name(module)
+    };
+    Some((file, entry.line))
+}
+
+/// The file in an address such as `github.com/owner/repo/report.mr@a819dada78`.
+fn file_name(address: &str) -> String {
+    let file = address.rsplit('/').next().unwrap_or(address);
+    let file = file.split('@').next().unwrap_or(file);
+    field(file.strip_suffix(".mr").unwrap_or(file)) + ".mr"
+}
+
+fn get<T>(items: &[T], idx: u32) -> Option<&T> {
+    items.get(usize::try_from(idx).ok()?)
 }
 
 fn compile(sources: &SourceSet) -> Result<Arc<Program>, String> {
@@ -141,13 +221,16 @@ pub fn main_args(program: &Program, args: &[String]) -> Vec<HostValue> {
     }
 }
 
-/// Require each `sys` function to have exactly the shape the host implements.
+/// Require each host function to have exactly the shape the host implements.
 fn check_interface(program: &Program) -> Result<(), String> {
     let mut sources = SourceSet::new();
-    let _ = sources
-        .add(ENTRY, "import sys\npub fn main() {}\n")
-        .and_then(|_| sources.add(SYS_MODULE, SYS_INTERFACE))
-        .map_err(|err| err.to_string())?;
+    let imports = MODULES.iter().fold(String::new(), |text, (name, _)| {
+        text + "import " + name + "\n"
+    });
+    let main = imports + "pub fn main() {}\n";
+    for (name, text) in std::iter::once((ENTRY, main.as_str())).chain(MODULES) {
+        let _ = sources.add(name, text).map_err(|err| err.to_string())?;
+    }
     let reference = compile(&sources)?;
     for ext in &program.externs {
         let expected = reference
@@ -160,7 +243,7 @@ fn check_interface(program: &Program) -> Result<(), String> {
         });
         if !same {
             return Err(format!(
-                "`{}` does not match the function this tool provides",
+                "`{}` does not match the function Besuch provides",
                 ext.qualified_name
             ));
         }

@@ -1,13 +1,16 @@
-# Working on morrow-tool
+# Working on besuch
 
 Read [README.md](README.md) for what the tool does and its limits.
 
 - A script's code must never run before its permissions are checked and, for GitHub scripts, allowed.
 - Treat everything from a script as untrusted: names, paths, compiler messages and output. Pass it through `src/text.rs` before showing it.
-- Every new host function needs a permission kind, a test that a script without it is refused, and a line in the prompt.
+- Every new host function needs a permission kind, a test that a script without it is refused, and a rating in `src/danger.rs`. Functions that only write to the screen need no permission.
+- The danger rating looks at access only. Never let an author's text or a guess about intent change it.
+- Follow [design/DESIGN.md](design/DESIGN.md) for anything shown in a terminal. `src/view.rs` holds every screen as plain lines, so a test can look at it.
 - The app runner (`src/bin/runner.rs`) must not use the compiler or the HTTP client.
-- Use the published `morrow-lang` crate, not Morrow's internal crates.
-- Run `mise run check` before committing. Run `mise run dist` and try the result after changing dependencies.
+- Use the published `morrow-lang` crate. The one exception is `morrow-bytecode`, which finds the source lines that use a permission.
+- `src/sys.mr` stays identical to the `sys` module of Morrow's command line. Put extras into `src/besuch.mr` or `src/ui.mr`.
+- Run `mise run check` before committing. After changing dependencies, also run `mise run licenses` and `mise run dist` and try the result.
 - Record lasting choices in `decisions/` with `vrdx new`.
 
 <!-- vrdx:start -->

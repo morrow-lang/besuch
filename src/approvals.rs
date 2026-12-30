@@ -4,13 +4,16 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::permissions::Permissions;
+use crate::danger::Level;
+use crate::permissions::Decision;
 
 /// The last version of one script that was allowed to run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Approval {
     pub hash: String,
-    pub permissions: Permissions,
+    /// The danger the person accepted.
+    pub level: Level,
+    pub decision: Decision,
 }
 
 #[derive(Debug)]
@@ -43,12 +46,14 @@ impl Approvals {
     /// asked again.
     pub fn get(&self, id: &str) -> Option<Approval> {
         let text = fs::read_to_string(self.file(id)).ok()?;
-        let mut parts = text.splitn(3, '\n');
-        let (stored_id, hash, rules) = (parts.next()?, parts.next()?, parts.next()?);
+        let mut parts = text.splitn(4, '\n');
+        let (stored_id, hash, level, rules) =
+            (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
         (stored_id == id).then_some(())?;
         Some(Approval {
             hash: hash.to_owned(),
-            permissions: Permissions::from_lines(rules).ok()?,
+            level: Level::parse(level)?,
+            decision: Decision::from_lines(rules).ok()?,
         })
     }
 
@@ -57,9 +62,10 @@ impl Approvals {
         let file = self.file(id);
         let temporary = file.with_extension(format!("{}.tmp", std::process::id()));
         let text = format!(
-            "{id}\n{}\n{}",
+            "{id}\n{}\n{}\n{}",
             approval.hash,
-            approval.permissions.to_lines()
+            approval.level.word(),
+            approval.decision.to_lines()
         );
         fs::write(&temporary, text)?;
         fs::rename(temporary, file)

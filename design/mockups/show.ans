@@ -1,0 +1,14 @@
+  [1;38;2;232;237;244mbesuch[0m  github.com/linnea/fieldnotes/report.mr[38;2;161;175;194m@a819dada78[0m
+
+  [1;38;2;232;237;244mPermissions[0m  [38;2;161;175;194mScript defaults[0m
+
+    [1;38;2;232;237;244mon [0m   Read files     files named on the command line        [38;2;161;175;194mreport.mr:12[0m
+          [38;2;161;175;194mAuthor  “it counts lines in these files”[0m
+    [38;2;161;175;194moff[0m   Run program    "git"  [38;2;161;175;194moptional[0m                        [38;2;161;175;194mreport.mr:31[0m
+          [38;2;161;175;194mAuthor  “it shows who changed each file”[0m
+
+  [1;38;2;245;191;99m■■■□□  Medium[0m       It can read files you name on the command line.
+         [1;38;2;232;237;244mWorst case[0m   It could print private text from those files.
+
+  [38;2;161;175;194mSource hash[0m
+  2bf7ec63098e236da2160c892dd547b3a807ad1d565fe03aa215e64752db3d84

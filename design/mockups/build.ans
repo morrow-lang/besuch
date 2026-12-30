@@ -1,0 +1,9 @@
+  [1;38;2;232;237;244mBuilt[0m  ./bin/report  [38;2;161;175;194m1,824 KB[0m
+  [38;2;161;175;194mFrom   github.com/linnea/fieldnotes/report.mr@a819dada78[0m
+
+  [1;38;2;232;237;244mFixed permissions[0m
+    [1;38;2;232;237;244mon [0m   Read files     files named on the command line        [38;2;161;175;194mreport.mr:12[0m
+          [38;2;161;175;194mAuthor  “it counts lines in these files”[0m
+
+  [1;38;2;245;191;99m■■■□□  Medium[0m       It can read files you name on the command line.
+         [1;38;2;232;237;244mWorst case[0m   It could print private text from those files.

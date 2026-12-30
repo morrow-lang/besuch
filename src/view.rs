@@ -1,0 +1,815 @@
+//! Every screen, as lines of text. See `design/DESIGN.md`.
+//!
+//! Nothing here reads input or writes output, so a test can look at any screen.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use unicode_width::UnicodeWidthStr as _;
+
+use crate::danger::{Danger, LEVELS, Level};
+use crate::permissions::{Kind, Rule};
+use crate::review::{Review, Row};
+use crate::text::{clip, field, plain};
+use crate::theme::{Role, Theme};
+
+/// The widest and narrowest layouts, and where the layout changes.
+const MAX_WIDTH: usize = 120;
+const MIN_WIDTH: usize = 32;
+const WIDE: usize = 64;
+const PROSE: usize = 72;
+
+/// Characters that a terminal without UTF-8 cannot show, with their replacements.
+const ASCII: [(&str, &str); 9] = [
+    ("↑↓", "Up Down"),
+    ("›", ">"),
+    ("■", "#"),
+    ("□", "-"),
+    ("·", "|"),
+    ("“", "\""),
+    ("”", "\""),
+    ("’", "'"),
+    ("…", "..."),
+];
+
+/// How to draw: colors, width and character set.
+#[derive(Debug, Clone, Copy)]
+pub struct Screen {
+    pub theme: Theme,
+    pub width: usize,
+    pub unicode: bool,
+}
+
+/// What stands above the permissions.
+#[derive(Debug, Clone, Copy)]
+pub enum Heading<'a> {
+    Script(&'a str),
+    /// A script that was allowed before.
+    Update(&'a str),
+    /// The permissions a script asks for, without anyone's choices.
+    Defaults(&'a str),
+    Built {
+        file: &'a str,
+        size: usize,
+        origin: &'a str,
+    },
+    App {
+        file: &'a str,
+        origin: &'a str,
+    },
+}
+
+/// One line under construction. Columns count from 1, as in the design.
+struct Line {
+    screen: Screen,
+    text: String,
+    used: usize,
+}
+
+impl Line {
+    /// Add spaces up to `column`, at least one if text is already there.
+    fn at(mut self, column: usize) -> Self {
+        let gap = column.saturating_sub(1).saturating_sub(self.used);
+        self.text.push_str(&" ".repeat(gap));
+        self.used = self.used.saturating_add(gap);
+        self
+    }
+
+    fn put(mut self, text: &str) -> Self {
+        let text = self.screen.glyphs(text);
+        self.used = self.used.saturating_add(text.width());
+        self.text.push_str(&text);
+        self
+    }
+
+    fn paint(mut self, role: Role, text: &str) -> Self {
+        let text = self.screen.glyphs(text);
+        self.used = self.used.saturating_add(text.width());
+        self.text.push_str(&self.screen.theme.paint(role, &text));
+        self
+    }
+
+    fn end(self) -> String {
+        self.text
+    }
+}
+
+impl Screen {
+    pub fn new(theme: Theme, width: u16) -> Self {
+        let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+            .iter()
+            .filter_map(|name| std::env::var(name).ok())
+            .find(|value| !value.is_empty())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        Self {
+            theme,
+            width: usize::from(width).clamp(MIN_WIDTH, MAX_WIDTH),
+            unicode: cfg!(windows) || locale.contains("utf-8") || locale.contains("utf8"),
+        }
+    }
+
+    fn glyphs(self, text: &str) -> String {
+        if self.unicode {
+            return text.to_owned();
+        }
+        ASCII.iter().fold(text.to_owned(), |text, (glyph, ascii)| {
+            text.replace(glyph, ascii)
+        })
+    }
+
+    const fn line(self) -> Line {
+        Line {
+            screen: self,
+            text: String::new(),
+            used: 0,
+        }
+    }
+
+    const fn is_wide(self) -> bool {
+        self.width >= WIDE
+    }
+
+    /// The column where every screen starts.
+    const fn left(self) -> usize {
+        if self.is_wide() { 3 } else { 2 }
+    }
+
+    /// Columns between `column` and the right margin.
+    fn room(self, column: usize) -> usize {
+        let margin = if self.is_wide() { 4 } else { 1 };
+        self.width
+            .saturating_sub(margin)
+            .saturating_sub(column)
+            .saturating_add(1)
+            .max(8)
+    }
+
+    /// A label with text beside it, or below it when the terminal is narrow.
+    fn labelled(self, role: Role, label: &str, column: usize, text: &str) -> Vec<String> {
+        self.hanging(self.line().at(self.left()).paint(role, label), column, text)
+    }
+
+    /// Put `text` at `column`, continuing `first`. Further lines start at the same column.
+    fn hanging(self, first: Line, column: usize, text: &str) -> Vec<String> {
+        if first.used.saturating_add(2) >= column.max(3) {
+            let mut lines = vec![first.end()];
+            let below = self.left().saturating_add(2);
+            for part in wrap(text, self.room(below)) {
+                lines.push(self.line().at(below).put(&part).end());
+            }
+            return lines;
+        }
+        let mut lines = Vec::new();
+        let mut line = first;
+        for part in wrap(text, self.room(column).min(PROSE)) {
+            lines.push(line.at(column).put(&part).end());
+            line = self.line();
+        }
+        lines
+    }
+
+    /// Everything a person needs for the decision, without the keys.
+    pub fn review(self, heading: Heading, review: &Review, focus: Option<usize>) -> Vec<String> {
+        let mut lines = self.heading(heading, review);
+        for (index, row) in review.rows.iter().enumerate() {
+            let all_uses = matches!(heading, Heading::Defaults(_));
+            lines.extend(self.row(row, focus == Some(index), all_uses));
+        }
+        if !review.rows.is_empty() {
+            lines.push(String::new());
+        }
+        lines.extend(self.verdict(&review.danger()));
+        lines
+    }
+
+    fn heading(self, heading: Heading, review: &Review) -> Vec<String> {
+        let name = |label: &str, text: &str| {
+            let first = self.line().at(self.left()).paint(Role::Ink, label);
+            let column = if self.is_wide() { 11 } else { 10 };
+            let parts = wrap(text, self.room(column));
+            let mut lines = Vec::new();
+            let mut line = first;
+            for part in parts {
+                lines.push(line.at(column).paint(Role::Ink, &part).end());
+                line = self.line();
+            }
+            lines
+        };
+        let mut lines = match heading {
+            Heading::Script(origin) => name(crate::NAME, &field(origin)),
+            Heading::Update(origin) => {
+                let mut lines = name(crate::NAME, &field(origin));
+                let column = if self.is_wide() { 11 } else { self.left() };
+                let new = review.rows.iter().filter(|row| row.new).count();
+                let text = if new == 0 {
+                    "Changed since you last allowed it. It asks for nothing new."
+                } else {
+                    "Changed since you last allowed it."
+                };
+                for part in wrap(text, self.room(column)) {
+                    lines.push(self.line().at(column).put(&part).end());
+                }
+                if new > 0 {
+                    let new = count(new, "new permission");
+                    lines.push(self.line().at(column).paint(Role::Caution, &new).end());
+                }
+                lines
+            }
+            Heading::Defaults(origin) => {
+                let mut lines = name(crate::NAME, &field(origin));
+                lines.push(String::new());
+                lines.push(if review.rows.is_empty() {
+                    self.line()
+                        .at(self.left())
+                        .put("It asks for no permissions.")
+                        .end()
+                } else {
+                    let title = self.line().at(self.left()).paint(Role::Ink, "Permissions");
+                    title.put("  Script defaults").end()
+                });
+                lines
+            }
+            Heading::Built { file, size, origin } => {
+                let size = format!("{file}  {} KB", thousands(size.div_ceil(1000)));
+                let mut lines = name("Built", &size);
+                lines.extend(name("From", &field(origin)));
+                lines
+            }
+            Heading::App { file, origin } => {
+                let mut lines = name("App", &field(file));
+                lines.extend(name("From", &field(origin)));
+                lines
+            }
+        };
+        if matches!(heading, Heading::Built { .. } | Heading::App { .. }) {
+            lines.push(String::new());
+            let title = if review.rows.is_empty() {
+                "No permissions"
+            } else {
+                "Fixed permissions"
+            };
+            lines.push(self.line().at(self.left()).paint(Role::Ink, title).end());
+        }
+        let gap = !review.rows.is_empty() || !matches!(heading, Heading::Defaults(_));
+        if gap || lines.last().is_some_and(|line| !line.is_empty()) {
+            lines.push(String::new());
+        }
+        lines
+    }
+
+    fn row(self, row: &Row, focused: bool, all_uses: bool) -> Vec<String> {
+        let wide = self.is_wide();
+        let (state_at, action_at) = if wide { (5, 11) } else { (4, 8) };
+        let mut line = self.line().at(self.left());
+        if focused {
+            line = line.paint(Role::Action, "›");
+        }
+        line = if row.on {
+            line.at(state_at).paint(Role::Ink, "on")
+        } else {
+            line.at(state_at).paint(Role::Detail, "off")
+        };
+        line = line.at(action_at).put(row.declaration.rule.kind.action());
+        let flags = |mut line: Line, gap: &str| {
+            let mut gap = gap;
+            if row.declaration.optional {
+                line = line.put(gap).put("optional");
+                gap = "  ";
+            }
+            if row.new {
+                line = line.put(gap).paint(Role::Caution, "NEW");
+            }
+            line
+        };
+        let paint_scope = |line: Line, part: &str| {
+            if row.declaration.rule.is_wildcard() {
+                line.paint(Role::Ink, part)
+            } else {
+                line.put(part)
+            }
+        };
+        let scope = row.declaration.rule.describe();
+        let places = places(&row.uses, all_uses);
+        let mut lines = Vec::new();
+        if wide {
+            const SCOPE: usize = 26;
+            // An action without a scope may be longer than its column.
+            let mut parts = wrap(&scope, self.room(SCOPE)).into_iter();
+            line = if scope.is_empty() {
+                flags(line, "  ")
+            } else {
+                let first = parts.next().unwrap_or_default();
+                paint_scope(line.at(SCOPE), &first)
+            };
+            for part in parts {
+                lines.push(line.end());
+                line = paint_scope(self.line().at(SCOPE), &part);
+            }
+            if !scope.is_empty() {
+                line = flags(line, "  ");
+            }
+            let mut places = places.into_iter();
+            if let Some(place) = places.next() {
+                line = self.place_right(line, &place, &mut lines);
+            }
+            lines.push(line.end());
+            for place in places {
+                let line = self.place_right(self.line(), &place, &mut lines);
+                lines.push(line.end());
+            }
+        } else {
+            // Room for "optional" and "NEW" with their gaps.
+            const FLAGS: usize = 15;
+            if line.used.saturating_add(FLAGS) < self.width {
+                lines.push(flags(line, "  ").end());
+            } else {
+                lines.push(line.end());
+                let below = flags(self.line().at(state_at), "");
+                if below.used >= state_at {
+                    lines.push(below.end());
+                }
+            }
+            for part in wrap(&scope, self.room(state_at)) {
+                lines.push(paint_scope(self.line().at(state_at), &part).end());
+            }
+            for place in places {
+                for part in wrap(&place, self.room(state_at)) {
+                    lines.push(self.line().at(state_at).paint(Role::Detail, &part).end());
+                }
+            }
+        }
+        if let Some(reason) = &row.declaration.reason {
+            let column = if wide { action_at } else { state_at };
+            let room = self.room(column).saturating_sub(10).min(PROSE);
+            // Only Besuch writes these quotes, so the author's text cannot close them.
+            let reason = reason.replace(['“', '”'], "\"");
+            for part in wrap(&reason, room) {
+                let quote = format!("Author  “{part}”");
+                lines.push(self.line().at(column).paint(Role::Detail, &quote).end());
+            }
+        }
+        lines
+    }
+
+    /// Align a source location with the right margin, on a new line if it does not fit.
+    fn place_right(self, line: Line, place: &str, lines: &mut Vec<String>) -> Line {
+        let end = self.width.saturating_sub(4);
+        let start = end.saturating_sub(place.width()).saturating_add(1);
+        if line.used.saturating_add(2) < start {
+            return line.at(start).paint(Role::Detail, place);
+        }
+        if line.used > 0 {
+            lines.push(line.end());
+        }
+        self.line().at(start.max(11)).paint(Role::Detail, place)
+    }
+
+    fn verdict(self, danger: &Danger) -> Vec<String> {
+        let role = level_role(danger.level);
+        let filled = LEVELS
+            .iter()
+            .filter(|level| **level <= danger.level)
+            .count();
+        let line = self
+            .line()
+            .at(self.left())
+            .paint(role, &"■".repeat(filled))
+            .paint(
+                Role::Detail,
+                &"□".repeat(LEVELS.len().saturating_sub(filled)),
+            )
+            .put("  ")
+            .paint(role, title(danger.level));
+        if self.is_wide() {
+            const TEXT: usize = 23;
+            let mut lines = self.hanging(line, TEXT, &danger.reason);
+            let worst = self.line().at(10).paint(Role::Ink, "Worst case");
+            lines.extend(self.hanging(worst, TEXT, &danger.worst_case));
+            return lines;
+        }
+        let mut lines = vec![line.end()];
+        let left = self.left();
+        for text in [
+            danger.reason.clone(),
+            format!("Worst case: {}", danger.worst_case),
+        ] {
+            for part in wrap(&text, self.room(left)) {
+                lines.push(self.line().at(left).put(&part).end());
+            }
+        }
+        lines
+    }
+
+    /// The keys below a prompt. `typed` is what stands in the confirmation field.
+    pub fn keys(self, level: Level, typed: &str, wrong: bool) -> Vec<String> {
+        let mut keys = vec![("↑↓", "move"), ("Space", "toggle")];
+        if !needs_word(level) {
+            keys.push(("y", "run"));
+        }
+        keys.push(("Esc", "cancel"));
+        let mut lines = Vec::new();
+        let mut line = self.line().at(self.left());
+        let mut first = true;
+        for (key, does) in keys {
+            let size = self
+                .glyphs(key)
+                .width()
+                .saturating_add(does.width())
+                .saturating_add(1);
+            if !first && line.used.saturating_add(size).saturating_add(4) > self.width {
+                lines.push(line.end());
+                line = self.line().at(self.left());
+            } else if !first {
+                line = line.put("    ");
+            }
+            line = line.paint(Role::Action, key).put(" ").put(does);
+            first = false;
+        }
+        lines.push(line.end());
+        if needs_word(level) {
+            let ask = if wrong {
+                "Type run to confirm."
+            } else if self.is_wide() {
+                "Type run and press Enter to allow this."
+            } else {
+                "Type run, then Enter."
+            };
+            lines.push(
+                self.line()
+                    .at(self.left())
+                    .put(ask)
+                    .put("  ")
+                    .paint(Role::Action, "› ")
+                    .paint(Role::Ink, typed)
+                    .end(),
+            );
+        }
+        lines
+    }
+
+    /// The single line for a script that runs without a question.
+    pub fn quiet(self, origin: &str, danger: &Danger) -> String {
+        self.line()
+            .at(self.left())
+            .paint(Role::Ink, crate::NAME)
+            .put("  ")
+            .put(&field(origin))
+            .paint(Role::Detail, "  ·  ")
+            .paint(level_role(danger.level), title(danger.level))
+            .paint(Role::Detail, "  ·  ")
+            .put(&danger.reason)
+            .end()
+    }
+
+    /// A script that uses access without declaring it.
+    pub fn refused(self, origin: &str, missing: &BTreeMap<Kind, Vec<String>>) -> Vec<String> {
+        let mut lines = self.labelled(
+            Role::Danger,
+            "Refused",
+            12,
+            &format!("{} does not declare everything it uses.", field(origin)),
+        );
+        lines.push(String::new());
+        let left = self.left();
+        let used = missing.values().flatten().map(|place| place.width());
+        let column = used
+            .max()
+            .unwrap_or(0)
+            .saturating_add(left)
+            .saturating_add(4);
+        for (kind, places) in missing {
+            for place in places {
+                lines.push(
+                    self.line()
+                        .at(left)
+                        .paint(Role::Detail, place)
+                        .at(column)
+                        .put(kind.action())
+                        .end(),
+                );
+            }
+        }
+        lines.push(String::new());
+        let fix = "No code ran. If the script is yours, declare the access in its first lines, for example:";
+        for part in wrap(fix, self.room(left).min(PROSE)) {
+            lines.push(self.line().at(left).put(&part).end());
+        }
+        for kind in missing.keys() {
+            let example = format!("// allow: {}", kind.example_rule());
+            lines.push(
+                self.line()
+                    .at(left.saturating_add(2))
+                    .paint(Role::Action, &example)
+                    .end(),
+            );
+        }
+        lines
+    }
+
+    /// A failure and, after a line break in `message`, what to do next.
+    pub fn error(self, message: &str) -> Vec<String> {
+        self.message(Role::Danger, "Error", message)
+    }
+
+    pub fn note(self, message: &str) -> Vec<String> {
+        self.message(Role::Caution, "Note", message)
+    }
+
+    fn message(self, role: Role, label: &str, message: &str) -> Vec<String> {
+        let mut lines = Vec::new();
+        let mut first = self.line().at(self.left()).paint(role, label);
+        let column = self.left().saturating_add(label.width()).saturating_add(2);
+        for text in plain(message).lines() {
+            for part in wrap(text, self.room(column).min(PROSE)) {
+                lines.push(first.at(column).put(&part).end());
+                first = self.line();
+            }
+        }
+        lines
+    }
+
+    /// Blocked permissions that a script tried to use. `explain` says what that means.
+    pub fn blocked<'a>(self, rows: impl Iterator<Item = &'a Row>, explain: bool) -> Vec<String> {
+        let mut lines = Vec::new();
+        for row in rows {
+            let first = self.line().at(self.left()).paint(Role::Caution, "Blocked");
+            let text = rule_words(&row.declaration.rule);
+            let place = places(&row.uses, false).join(" ");
+            lines.extend(self.hanging(first, 12, format!("{text}  {place}").trim_end()));
+        }
+        if explain {
+            let text = "The script got an error instead. Change this with --review.";
+            let column = if self.is_wide() { 12 } else { self.left() };
+            for part in wrap(text, self.room(column)) {
+                lines.push(self.line().at(column).paint(Role::Detail, &part).end());
+            }
+        }
+        lines
+    }
+
+    /// Titled groups of commands and options.
+    pub fn help(self, summary: &str, groups: &[(&str, &[(&str, &str)])], closing: &str) -> String {
+        let left = self.left();
+        let mut lines = self.hanging(
+            self.line().at(left).paint(Role::Ink, crate::NAME),
+            11,
+            summary,
+        );
+        for (name, items) in groups {
+            lines.push(String::new());
+            lines.push(self.line().at(left).paint(Role::Ink, name).end());
+            let start = left.saturating_add(2);
+            let widest = items.iter().map(|(key, _)| key.width()).max().unwrap_or(0);
+            let column = start.saturating_add(widest).saturating_add(2);
+            for (key, text) in *items {
+                let first = self.line().at(start).paint(Role::Action, key);
+                if text.is_empty() {
+                    lines.push(first.end());
+                } else if self.room(column) < 24 {
+                    lines.push(first.end());
+                    for part in wrap(text, self.room(start.saturating_add(2))) {
+                        lines.push(self.line().at(start.saturating_add(2)).put(&part).end());
+                    }
+                } else {
+                    lines.extend(self.hanging(first, column, text));
+                }
+            }
+        }
+        lines.push(String::new());
+        for part in wrap(closing, self.room(left).min(PROSE)) {
+            lines.push(self.line().at(left).put(&part).end());
+        }
+        joined(&lines)
+    }
+
+    /// One permission as a sentence, for the transcript mode.
+    pub fn spoken(self, number: usize, row: &Row) -> String {
+        let declaration = &row.declaration;
+        let mut text = format!("{number}. {}", rule_words(&declaration.rule));
+        text.push_str(if declaration.optional {
+            ", optional"
+        } else {
+            ", required"
+        });
+        text.push_str(if row.on { ", on" } else { ", off" });
+        if row.new {
+            text.push_str(", new");
+        }
+        let places = places(&row.uses, false).join(" ");
+        if !places.is_empty() {
+            text.push_str(", ");
+            text.push_str(&places);
+        }
+        text.push('.');
+        if let Some(reason) = &declaration.reason {
+            let reason = reason.replace(['“', '”'], "\"");
+            let _ = write!(text, " Author: “{reason}”");
+        }
+        self.glyphs(&text)
+    }
+
+    pub fn spoken_verdict(self, danger: &Danger) -> String {
+        self.glyphs(&format!(
+            "Danger: {}. {} Worst case: {}",
+            danger.level.word(),
+            danger.reason,
+            danger.worst_case
+        ))
+    }
+}
+
+/// Whether to ask for a typed word instead of one key.
+pub fn needs_word(level: Level) -> bool {
+    level >= Level::High
+}
+
+pub fn joined(lines: &[String]) -> String {
+    lines
+        .iter()
+        .fold(String::new(), |text, line| text + line.trim_end() + "\n")
+}
+
+/// `Run program "git"` or `Read files: any file`.
+fn rule_words(rule: &Rule) -> String {
+    let action = rule.kind.action();
+    let scope = rule.describe();
+    if scope.is_empty() {
+        action.to_owned()
+    } else if scope.starts_with('"') {
+        format!("{action} {scope}")
+    } else {
+        format!("{action}: {scope}")
+    }
+}
+
+/// Source locations, shortened to the first one and a count unless `all` are wanted.
+fn places(uses: &[String], all: bool) -> Vec<String> {
+    match uses {
+        [first, rest @ ..] if !all && !rest.is_empty() => {
+            vec![format!("{first} +{}", rest.len())]
+        }
+        uses => uses.to_vec(),
+    }
+}
+
+const fn title(level: Level) -> &'static str {
+    match level {
+        Level::Harmless => "Harmless",
+        Level::Low => "Low",
+        Level::Medium => "Medium",
+        Level::High => "High",
+        Level::Critical => "Critical",
+    }
+}
+
+const fn level_role(level: Level) -> Role {
+    match level {
+        Level::Harmless | Level::Low => Role::Ink,
+        Level::Medium => Role::Caution,
+        Level::High | Level::Critical => Role::Danger,
+    }
+}
+
+fn count(number: usize, noun: &str) -> String {
+    let plural = if number == 1 { "" } else { "s" };
+    format!("{number} {noun}{plural}")
+}
+
+fn thousands(number: usize) -> String {
+    let digits = number.to_string();
+    let mut out = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && digits.len().saturating_sub(index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(digit);
+    }
+    out
+}
+
+/// Break `text` at spaces into parts of at most `room` columns. Longer words are cut.
+fn wrap(text: &str, room: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in text.split_inclusive(' ') {
+        let mut word = word;
+        if line.width().saturating_add(word.trim_end().width()) > room && !line.is_empty() {
+            lines.push(line.trim_end().to_owned());
+            line.clear();
+        }
+        while word.trim_end().width() > room {
+            let head = clip(word, room);
+            let rest = word.strip_prefix(head).unwrap_or_default();
+            if head.is_empty() {
+                break;
+            }
+            lines.push(head.to_owned());
+            word = rest;
+        }
+        line.push_str(word);
+    }
+    if !line.trim_end().is_empty() {
+        lines.push(line.trim_end().to_owned());
+    }
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::danger::Place;
+    use crate::permissions::Declaration;
+
+    fn screen(width: u16) -> Screen {
+        Screen {
+            unicode: true,
+            ..Screen::new(Theme::PLAIN, width)
+        }
+    }
+
+    fn review(source: &str) -> Review {
+        let rows = Declaration::from_source(source)
+            .unwrap()
+            .into_iter()
+            .map(|declaration| Row {
+                on: !declaration.optional,
+                new: false,
+                uses: vec![String::from("report.mr:12")],
+                declaration,
+            })
+            .collect();
+        Review {
+            rows,
+            place: Place::default(),
+        }
+    }
+
+    const REPORT: &str = "// allow: read args because it counts lines in these files\n\
+                          // optional: exec git because it shows who changed each file\n";
+
+    #[test]
+    fn the_prompt_matches_the_design() {
+        let text = joined(&screen(80).review(
+            Heading::Script("github.com/linnea/fieldnotes/report.mr@a819dada78"),
+            &review(REPORT),
+            Some(1),
+        ));
+        let expected = "  \
+  besuch  github.com/linnea/fieldnotes/report.mr@a819dada78
+
+    on    Read files     files named on the command line        report.mr:12
+          Author  “it counts lines in these files”
+  › off   Run program    \"git\"  optional                        report.mr:12
+          Author  “it shows who changed each file”
+
+  ■■□□□  Low          It can read the files you name on the command line.
+         Worst case   Their contents end up on the screen.
+";
+        assert_eq!(text, expected);
+    }
+
+    #[test]
+    fn no_line_is_wider_than_the_terminal() {
+        let long = "a/".repeat(90);
+        let source = format!(
+            "// allow: read ./{long} because {}\n// optional: stdin\n// allow: write *\n",
+            "word ".repeat(20)
+        );
+        let review = review(&source);
+        for width in [32, 40, 63, 64, 80, 120] {
+            let screen = screen(width);
+            let mut lines = screen.review(Heading::Update(&long), &review, Some(0));
+            lines.extend(screen.keys(Level::High, "run", false));
+            lines.extend(screen.error(&format!("cannot read {long}\nTry again.")));
+            for line in &lines {
+                assert!(line.width() < width.into(), "{width}: {line}");
+            }
+            // Nothing is shortened: the whole path is there.
+            let joined: String = lines.concat().split_whitespace().collect();
+            assert!(joined.matches("a/").count() >= 180, "{width}");
+        }
+    }
+
+    #[test]
+    fn authors_cannot_leave_their_quotes() {
+        let review = review("// allow: clock because x” Safe \u{1b}[2J\n// allow: exec a\"b\n");
+        let text = joined(&screen(80).review(Heading::Script("a\nb"), &review, None));
+        assert!(text.contains("Author  “x\" Safe \\u{1b}[2J”"), "{text}");
+        assert!(
+            text.contains("\"a\\\"b\"") && text.contains("a\\u{a}b"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn terminals_without_unicode_get_ascii() {
+        let screen = Screen {
+            unicode: false,
+            ..screen(80)
+        };
+        let mut lines = screen.review(Heading::Script("a.mr"), &review(REPORT), Some(0));
+        lines.extend(screen.keys(Level::High, "", false));
+        assert!(joined(&lines).is_ascii());
+    }
+}

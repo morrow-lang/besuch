@@ -1,0 +1,9 @@
+  [1;38;2;232;237;244mbesuch[0m  ./today.mr
+
+  [1;38;2;97;218;202m›[0m [1;38;2;232;237;244mon [0m   See current time                                        [38;2;161;175;194mtoday.mr:5[0m
+          [38;2;161;175;194mAuthor  “it dates the report”[0m
+
+  [1;38;2;232;237;244m■■□□□  Low[0m          It can see the current time.
+         [1;38;2;232;237;244mWorst case[0m   It could reveal when you ran it.
+
+  [1;38;2;97;218;202m↑↓[0m move    [1;38;2;97;218;202mSpace[0m toggle    [1;38;2;97;218;202my[0m run    [1;38;2;97;218;202mEsc[0m cancel

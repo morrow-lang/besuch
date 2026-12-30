@@ -5,12 +5,18 @@
 //! `approvals`; a built app carries only `payload`, `host` and the virtual machine.
 
 pub mod approvals;
+pub mod danger;
 pub mod fetch;
 pub mod host;
+pub mod output;
 pub mod payload;
 pub mod permissions;
 pub mod plan;
+pub mod prompt;
+pub mod review;
 pub mod text;
+pub mod theme;
+pub mod view;
 
-/// Command name, also used for data folders. A placeholder until the project has a name.
-pub const NAME: &str = "morrow-tool";
+/// Command name, also used for data folders.
+pub const NAME: &str = "besuch";

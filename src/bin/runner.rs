@@ -2,8 +2,8 @@
 
 use std::process::ExitCode;
 
-use morrow_tool::host::execute;
-use morrow_tool::payload::Payload;
+use besuch::host::execute;
+use besuch::payload::Payload;
 
 fn main() -> ExitCode {
     match start() {
@@ -28,5 +28,5 @@ fn start() -> Result<u8, String> {
         .skip(1)
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
-    Ok(execute(&program, &payload.permissions, args))
+    Ok(execute(&program, &payload.decision, args).code)
 }

@@ -1,0 +1,16 @@
+  [1;38;2;232;237;244mbesuch[0m  Check what a Morrow script can do before it runs.
+
+  [1;38;2;232;237;244mCommands[0m
+    [1;38;2;97;218;202mbesuch run[0m <script> [args...]    Run with the access you choose
+    [1;38;2;97;218;202mbesuch show[0m <script or app>      Inspect permissions without running
+    [1;38;2;97;218;202mbesuch build[0m -o <file> <script>  Make one executable with fixed access
+
+  [1;38;2;232;237;244mExamples[0m
+    besuch show github.com/linnea/fieldnotes/report.mr@v1.2
+    besuch run ./report.mr README.md src/main.mr
+    besuch build -o ./bin/report ./report.mr
+
+  Use a file, a folder containing main.mr or a GitHub address.
+
+  [1;38;2;97;218;202m-h[0m, [1;38;2;97;218;202m--help[0m     Show help
+  [1;38;2;97;218;202m-V[0m, [1;38;2;97;218;202m--version[0m  Print the version

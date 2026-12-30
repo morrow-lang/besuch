@@ -11,7 +11,7 @@ use std::time::Duration;
 use rustls::crypto::ring;
 use ureq::tls::TlsConfig;
 
-use crate::text::plain;
+use crate::text::{field, plain};
 
 const MAX_FILE: usize = 1 << 20;
 const ENTRY_FILE: &str = "main.mr";
@@ -146,8 +146,11 @@ impl Script {
     fn open_local(path: &Path) -> Result<Self, String> {
         let shown = plain(&path.display().to_string());
         let entry = read_file(path, MAX_FILE).map_err(|err| format!("`{shown}`: {err}"))?;
+        let real = path
+            .canonicalize()
+            .map_err(|err| format!("`{shown}`: {err}"))?;
         Ok(Self {
-            id: shown.clone(),
+            id: field(&real.display().to_string()),
             origin: shown,
             remote: false,
             entry,

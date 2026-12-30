@@ -5,9 +5,9 @@
 
 use std::io::{self, Read, Seek, SeekFrom};
 
-use crate::permissions::Permissions;
+use crate::permissions::Decision;
 
-const MAGIC: [u8; 8] = *b"MRWTOOL1";
+const MAGIC: [u8; 8] = *b"BESUCH01";
 const TRAILER: u64 = 24;
 /// Far above any real script; stops a damaged file from asking for all memory.
 const MAX_PART: u64 = 64 << 20;
@@ -18,7 +18,7 @@ pub struct Payload {
     /// Where the script came from, for people to read.
     pub origin: String,
     pub hash: String,
-    pub permissions: Permissions,
+    pub decision: Decision,
 }
 
 impl Payload {
@@ -28,7 +28,7 @@ impl Payload {
             "{}\n{}\n{}",
             self.origin,
             self.hash,
-            self.permissions.to_lines()
+            self.decision.to_lines()
         );
         let mut out = self.bytecode.clone();
         out.extend_from_slice(details.as_bytes());
@@ -73,13 +73,13 @@ impl Payload {
         else {
             return Err(damaged("its details are incomplete"));
         };
-        let permissions = Permissions::from_lines(rules).map_err(|err| damaged(&err))?;
+        let decision = Decision::from_lines(rules).map_err(|err| damaged(&err))?;
         Ok(Some((
             Self {
                 bytecode,
                 origin: origin.to_owned(),
                 hash: hash.to_owned(),
-                permissions,
+                decision,
             },
             start,
         )))
@@ -105,7 +105,7 @@ mod tests {
             bytecode: b"code".to_vec(),
             origin: String::from("a.mr"),
             hash: String::from("00"),
-            permissions: Permissions::from_lines("read ./\nclock\n").unwrap(),
+            decision: Decision::from_lines("+ read ./\n- clock\n").unwrap(),
         };
         let mut file = b"runner".to_vec();
         assert_eq!(Payload::read(&mut Cursor::new(&file)).unwrap(), None);

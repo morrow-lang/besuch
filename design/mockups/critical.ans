@@ -1,0 +1,10 @@
+  [1;38;2;232;237;244mbesuch[0m  github.com/linnea/dotfiles/restore.mr[38;2;161;175;194m@3f098c147e[0m
+
+  [1;38;2;97;218;202m›[0m [1;38;2;232;237;244mon [0m   Change files   [1;38;2;232;237;244many file[0m                              [38;2;161;175;194mrestore.mr:47[0m
+          [38;2;161;175;194mAuthor  “it restores your settings”[0m
+
+  [1;38;2;255;137;127m■■■■■  Critical[0m     It can overwrite any file you can change.
+         [1;38;2;232;237;244mWorst case[0m   It could take over your account at login.
+
+  [1;38;2;97;218;202m↑↓[0m move    [1;38;2;97;218;202mSpace[0m toggle    [1;38;2;97;218;202mEsc[0m cancel
+  Type [1;38;2;232;237;244mrun[0m and press [1;38;2;232;237;244mEnter[0m to allow this.  [1;38;2;97;218;202m›[0m

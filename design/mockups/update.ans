@@ -1,0 +1,14 @@
+  [1;38;2;232;237;244mbesuch[0m  github.com/linnea/fieldnotes/report.mr[38;2;161;175;194m@4c51d2eae0[0m
+          [38;2;161;175;194mUpdated from a819dada78[0m    [1;38;2;245;191;99m1 new permission[0m
+
+  [1;38;2;97;218;202m›[0m [1;38;2;232;237;244mon [0m   Read variable  "LANG"  [1;38;2;245;191;99mNEW[0m                             [38;2;161;175;194mreport.mr:9[0m
+          [38;2;161;175;194mAuthor  “it picks your language”[0m
+    [1;38;2;232;237;244mon [0m   Read files     files named on the command line        [38;2;161;175;194mreport.mr:12[0m
+          [38;2;161;175;194mAuthor  “it counts lines in these files”[0m
+    [38;2;161;175;194moff[0m   Run program    "git"  [38;2;161;175;194moptional[0m                        [38;2;161;175;194mreport.mr:31[0m
+          [38;2;161;175;194mAuthor  “it shows who changed each file”[0m
+
+  [1;38;2;245;191;99m■■■□□  Medium[0m       It can read files you name on the command line.
+         [1;38;2;232;237;244mWorst case[0m   It could print private text from those files.
+
+  [1;38;2;97;218;202m↑↓[0m move    [1;38;2;97;218;202mSpace[0m toggle    [1;38;2;97;218;202my[0m run    [1;38;2;97;218;202mEsc[0m cancel

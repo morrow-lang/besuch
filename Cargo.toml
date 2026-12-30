@@ -1,28 +1,38 @@
 [package]
-name = "morrow-tool"
-version = "0.0.1"
+name = "besuch"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.97"
 license = "MIT"
 publish = false
-description = "Run Morrow scripts from GitHub with permissions you can read first, or build them into one file"
-default-run = "morrow-tool"
+description = "Run small scripts from GitHub and choose what they may do"
+repository = "https://github.com/morrow-lang/besuch"
+homepage = "https://besuch.nheer.io"
+default-run = "besuch"
 
 [[bin]]
-name = "morrow-tool"
+name = "besuch"
 path = "src/bin/cli.rs"
 
 # Attached to every built app. It has no compiler and no HTTP client.
 [[bin]]
-name = "morrow-tool-runner"
+name = "besuch-runner"
 path = "src/bin/runner.rs"
 
 [dependencies]
-morrow = { package = "morrow-lang", version = "1.6", default-features = false, features = ["compiler", "stdlib", "regex"] }
+morrow = { package = "morrow-lang", version = "=1.6.0", default-features = false, features = ["compiler", "stdlib", "regex"] }
+# Only to find the source lines that use a permission. Morrow may change this crate in any
+# release, so its version is exact.
+morrow-bytecode = "=1.6.0"
 ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 # `ring` instead of the default `aws-lc-rs`, which does not link into a static musl build with
 # the system's C compiler.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+terminal_size = "0.4"
+unicode-width = "0.2"
+# Only the command uses these two; built apps do not contain them.
+crossterm = { version = "0.29", default-features = false, features = ["bracketed-paste", "events", "use-dev-tty", "windows"] }
+terminal-colorsaurus = "1.0"
 
 [profile.release]
 opt-level = "z"

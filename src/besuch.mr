@@ -1,0 +1,5 @@
+//! Functions only Besuch provides.
+
+/// Whether the person running the script switched on `rule`, written as in the script's
+/// header, such as `exec git`. Use it to skip work that an optional permission would need.
+pub extern fn allowed(rule: String) -> Bool

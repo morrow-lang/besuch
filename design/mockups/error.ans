@@ -1,0 +1,2 @@
+  [1;38;2;255;137;127mError[0m  Cannot build ./bin/report. A different file exists there.
+         Choose another name with [1;38;2;97;218;202m-o[0m, for example [1;38;2;97;218;202m-o ./bin/report-v2[0m.

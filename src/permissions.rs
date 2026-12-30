@@ -1,4 +1,9 @@
-//! What a script may do, written as `// allow: <kind> [scope]` lines at the top of the file.
+//! What a script may do, written as comment lines at the top of the file:
+//!
+//! ```text
+//! // allow: read args because it counts lines in these files
+//! // optional: exec git because it shows who changed each file
+//! ```
 
 use std::fmt;
 
@@ -34,14 +39,26 @@ impl Kind {
         }
     }
 
-    pub const fn title(self) -> &'static str {
+    pub const fn action(self) -> &'static str {
         match self {
-            Self::Read => "read files",
-            Self::Write => "change files",
-            Self::Env => "read environment variables",
-            Self::Exec => "run other programs",
-            Self::Stdin => "read what you pipe or type in",
-            Self::Clock => "see the current time",
+            Self::Read => "Read files",
+            Self::Write => "Change files",
+            Self::Env => "Read variable",
+            Self::Exec => "Run program",
+            Self::Stdin => "Read your input",
+            Self::Clock => "See current time",
+        }
+    }
+
+    /// A rule to show as an example in a fix.
+    pub const fn example_rule(self) -> &'static str {
+        match self {
+            Self::Read => "read args",
+            Self::Write => "write ./out",
+            Self::Env => "env LANG",
+            Self::Exec => "exec git",
+            Self::Stdin => "stdin",
+            Self::Clock => "clock",
         }
     }
 
@@ -98,16 +115,21 @@ impl Rule {
         })
     }
 
-    /// The scope in words, for a prompt.
+    /// The scope in words. Names and paths are quoted, so they cannot pose as the words here.
     pub fn describe(&self) -> String {
         match (self.kind, self.scope.as_str()) {
-            (Kind::Read | Kind::Write, ANY) => String::from("ANY file on this computer"),
-            (Kind::Env, ANY) => String::from("ALL of them, including any passwords or keys"),
-            (Kind::Exec, ANY) => String::from("ANY program"),
-            (Kind::Read | Kind::Write, ARGS) => String::from("files and folders you name"),
+            (Kind::Read | Kind::Write, ANY) => String::from("any file"),
+            (Kind::Env, ANY) => String::from("all variables including secrets"),
+            (Kind::Exec, ANY) => String::from("any program"),
+            (Kind::Read | Kind::Write, ARGS) => String::from("files named on the command line"),
             (Kind::Read | Kind::Write, "." | "./") => String::from("the current folder"),
-            (_, scope) => scope.to_owned(),
+            (_, "") => String::new(),
+            (_, scope) => crate::text::quoted(scope),
         }
+    }
+
+    pub fn is_wildcard(&self) -> bool {
+        self.scope == ANY
     }
 }
 
@@ -148,26 +170,6 @@ impl Permissions {
         Self(rules)
     }
 
-    /// Read the `// allow:` lines above the first line of code.
-    pub fn from_source(source: &str) -> Result<Self, String> {
-        let mut rules = Vec::new();
-        for (index, line) in source.lines().enumerate() {
-            let line = line.trim();
-            let shebang = index == 0 && line.starts_with("#!");
-            if !(line.is_empty() || shebang || line.starts_with("//")) {
-                break;
-            }
-            let comment = line.trim_start_matches('/').trim_start();
-            if let Some(rule) = comment.strip_prefix("allow:") {
-                rules.push(
-                    Rule::parse(rule)
-                        .map_err(|err| format!("line {}: {err}", index.saturating_add(1)))?,
-                );
-            }
-        }
-        Ok(Self::new(rules))
-    }
-
     /// Read rules written one per line by [`Self::to_lines`].
     pub fn from_lines(text: &str) -> Result<Self, String> {
         text.lines()
@@ -200,15 +202,98 @@ impl Permissions {
     pub fn contains(&self, rule: &Rule) -> bool {
         self.0.contains(rule)
     }
+}
 
-    #[must_use]
-    pub fn union(&self, other: &Self) -> Self {
-        Self::new(self.0.iter().chain(&other.0).cloned())
+/// One line in which the author asks for access.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Declaration {
+    pub rule: Rule,
+    /// The author says the script also works without it.
+    pub optional: bool,
+    /// The author's own words. Untrusted: always show them as a quote.
+    pub reason: Option<String>,
+}
+
+const MAX_REASON: usize = 120;
+
+impl Declaration {
+    fn parse(text: &str, optional: bool) -> Result<Self, String> {
+        let (rule, reason) = text
+            .split_once(" because ")
+            .map_or((text, None), |(rule, reason)| (rule, Some(reason.trim())));
+        if reason.is_some_and(|reason| reason.chars().count() > MAX_REASON) {
+            return Err(format!("the reason is longer than {MAX_REASON} characters"));
+        }
+        Ok(Self {
+            rule: Rule::parse(rule)?,
+            optional,
+            reason: reason
+                .filter(|reason| !reason.is_empty())
+                .map(crate::text::field),
+        })
     }
 
-    #[must_use]
-    pub fn only(&self, keep: impl Fn(Kind) -> bool) -> Self {
-        Self::new(self.0.iter().filter(|rule| keep(rule.kind)).cloned())
+    /// Read the `// allow:` and `// optional:` lines above the first line of code.
+    pub fn from_source(source: &str) -> Result<Vec<Self>, String> {
+        let mut found: Vec<Self> = Vec::new();
+        for (index, line) in source.lines().enumerate() {
+            let line = line.trim();
+            let shebang = index == 0 && line.starts_with("#!");
+            if !(line.is_empty() || shebang || line.starts_with("//")) {
+                break;
+            }
+            let comment = line.trim_start_matches('/').trim_start();
+            let (text, optional) = match (
+                comment.strip_prefix("allow:"),
+                comment.strip_prefix("optional:"),
+            ) {
+                (Some(text), _) => (text, false),
+                (None, Some(text)) => (text, true),
+                (None, None) => continue,
+            };
+            let at = |err: String| format!("line {}: {err}", index.saturating_add(1));
+            let declaration = Self::parse(text, optional).map_err(at)?;
+            if found.iter().any(|known| known.rule == declaration.rule) {
+                return Err(at(format!("`{}` is declared twice", declaration.rule)));
+            }
+            found.push(declaration);
+        }
+        Ok(found)
+    }
+}
+
+/// What a person decided about each permission a script asked for.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Decision {
+    pub allowed: Permissions,
+    /// Asked for but refused. Such a call returns an ordinary error to the script.
+    pub blocked: Permissions,
+}
+
+impl Decision {
+    pub fn to_lines(&self) -> String {
+        let lines = |mark: char, rules: &Permissions| {
+            rules
+                .rules()
+                .iter()
+                .fold(String::new(), |text, rule| format!("{text}{mark} {rule}\n"))
+        };
+        lines('+', &self.allowed) + &lines('-', &self.blocked)
+    }
+
+    pub fn from_lines(text: &str) -> Result<Self, String> {
+        let (mut allowed, mut blocked) = (Vec::new(), Vec::new());
+        for line in text.lines() {
+            match line.split_once(' ') {
+                Some(("+", rule)) => allowed.push(Rule::parse(rule)?),
+                Some(("-", rule)) => blocked.push(Rule::parse(rule)?),
+                _ => return Err(String::from("unreadable permission")),
+            }
+        }
+        Ok(Self {
+            allowed: Permissions::new(allowed),
+            blocked: Permissions::new(blocked),
+        })
     }
 }
 
@@ -218,11 +303,23 @@ mod tests {
 
     #[test]
     fn reads_the_header_and_stops_at_code() {
-        let source = "#!/usr/bin/env x\n// allow: read ./my docs\n/// About.\n\n// allow: exec git\n\
-                      import sys\n// allow: write *\n";
-        let found = Permissions::from_source(source).unwrap();
-        assert_eq!(found.to_lines(), "read ./my docs\nexec git\n");
-        assert_eq!(Permissions::from_lines(&found.to_lines()).unwrap(), found);
+        let source = "#!/usr/bin/env x\n// allow: read ./my docs because it counts them\n\
+                      /// About.\n\n// optional: exec git\nimport sys\n// allow: write *\n";
+        let found = Declaration::from_source(source).unwrap();
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].rule.to_string(), "read ./my docs");
+        assert_eq!(found[0].reason.as_deref(), Some("it counts them"));
+        assert_eq!(
+            (found[1].rule.to_string().as_str(), found[1].optional),
+            ("exec git", true)
+        );
+        assert!(Declaration::from_source("// allow: clock\n// optional: clock\n").is_err());
+    }
+
+    #[test]
+    fn reasons_cannot_control_the_terminal() {
+        let found = Declaration::from_source("// allow: clock because \u{1b}[2Jok\n").unwrap();
+        assert_eq!(found[0].reason.as_deref(), Some("\\u{1b}[2Jok"));
     }
 
     #[test]
@@ -238,5 +335,12 @@ mod tests {
         ] {
             assert!(Rule::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn decisions_round_trip() {
+        let lines = "+ read ./my docs\n- exec git\n";
+        assert_eq!(Decision::from_lines(lines).unwrap().to_lines(), lines);
+        assert!(Decision::from_lines("read ./x\n").is_err());
     }
 }

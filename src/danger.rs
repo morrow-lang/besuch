@@ -209,8 +209,8 @@ fn area(path: &Path, home: Option<&Path>) -> Area {
         "/private/etc",
         "/private/var",
     ];
-    // Temporary files on macOS.
-    const TEMPORARY: &str = "/private/var/folders";
+    // Temporary files, which any program may leave there. The last two are macOS.
+    const TEMPORARY: [&str; 3] = ["/var/tmp", "/private/var/tmp", "/private/var/folders"];
     // Where macOS mounts the volume with the home folders.
     const DATA: &str = "/System/Volumes/Data";
     let path = path
@@ -224,7 +224,8 @@ fn area(path: &Path, home: Option<&Path>) -> Area {
     if path.parent().is_none() || home.is_some_and(|home| home.starts_with(path)) {
         return Area::Everything;
     }
-    if SYSTEM.iter().any(|system| path.starts_with(system)) && !path.starts_with(TEMPORARY) {
+    let within = |folders: &[&str]| folders.iter().any(|folder| path.starts_with(folder));
+    if within(&SYSTEM) && !within(&TEMPORARY) {
         return Area::Sensitive;
     }
     // Hidden entries in the home folder hold settings, keys and startup files. On macOS,
@@ -360,6 +361,16 @@ mod tests {
         );
         assert_eq!(level("write args", &["/home/ada/.bashrc"]), Level::Critical);
         assert_eq!(level("read args", &["/home/ada"]), Level::Medium);
+    }
+
+    #[test]
+    fn temporary_files_are_not_system_files() {
+        let area = |path: &str| area(Path::new(path), None);
+        assert_eq!(area("/tmp/out"), Area::Small);
+        assert_eq!(area("/var/tmp/out"), Area::Small);
+        assert_eq!(area("/private/var/tmp/out"), Area::Small);
+        assert_eq!(area("/var/tmpfiles"), Area::Sensitive);
+        assert_eq!(area("/var/lib/app"), Area::Sensitive);
     }
 
     #[test]

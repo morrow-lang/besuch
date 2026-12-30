@@ -41,7 +41,7 @@ omarchy pkg add besuch
 **Arch Linux**, with the same repository
 
 ```sh
-sudo pacman -S nheer/besuch
+sudo pacman -Syu nheer/besuch
 ```
 
 **Nix**

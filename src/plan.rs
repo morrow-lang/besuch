@@ -187,9 +187,13 @@ fn compile(sources: &SourceSet) -> Result<Arc<Program>, String> {
 }
 
 /// Hash names and lengths too, so moving text between files changes the result.
+///
+/// Besuch's own modules do not count. A new version of them is no change to the script, and
+/// must not make every script ask again.
 fn hash_sources(sources: &SourceSet) -> String {
     let mut bytes = Vec::new();
-    for file in sources.files() {
+    let own = |name: &str| MODULES.iter().any(|(known, _)| *known == name);
+    for file in sources.files().iter().filter(|file| !own(&file.name)) {
         for part in [file.name.as_str(), file.text.as_str()] {
             bytes.extend_from_slice(&u64::try_from(part.len()).unwrap_or(u64::MAX).to_le_bytes());
             bytes.extend_from_slice(part.as_bytes());
@@ -290,5 +294,30 @@ fn type_shape(ty: &TypeRef, table: &TypeTable, depth: u32) -> String {
             None => String::from("<invalid type>"),
         },
         other => other.display_with(table),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_scripts_own_files_change_its_hash() {
+        let hash = |files: &[(&str, &str)]| {
+            let mut sources = SourceSet::new();
+            for (name, text) in files {
+                sources.add(*name, *text).unwrap();
+            }
+            hash_sources(&sources)
+        };
+        let before = hash(&[("main", "a"), ("ui", "old"), ("words", "b")]);
+        assert_eq!(
+            before,
+            hash(&[("main", "a"), ("ui", "new"), ("words", "b")])
+        );
+        assert_ne!(
+            before,
+            hash(&[("main", "a"), ("ui", "old"), ("words", "c")])
+        );
     }
 }

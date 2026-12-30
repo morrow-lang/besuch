@@ -3,19 +3,32 @@ schema_version = 1
 id = "01MB2DG67STWSGGF2ZBQ854HNF"
 title = "Let coding agents run scripts within a limit the person sets"
 date = "2026-12-30"
-status = "proposed"
+status = "accepted"
 +++
 Coding agents follow skills, and a skill often says "run this script". The agent then runs it with everything the user can do. A skill could point to a Morrow script on GitHub instead and let Besuch run it.
 
-`besuch run` already works for an agent. Without a terminal it prints the permissions and exits with code 2 when the script needs more than `--accept` allows. What is missing is a limit the agent cannot raise. Today the agent chooses `--accept` itself, so it could approve anything.
+`besuch run` already works for an agent. Without a terminal it prints the permissions and exits with code 2 when the script needs more than `--accept` allows. Before this decision, the agent chose `--accept` itself, so it could approve anything.
 
-## Proposal
+## Decision
 
-1. The person sets the limit once in a settings file, for example `low`, plus a list of approved scripts pinned to a commit. When Besuch runs for an agent, flags can only lower the limit.
-2. `besuch mcp` offers two tools over MCP: `show` returns the permissions and the rating, `run` executes the script. If a script needs more than the limit, the server asks the person through the client. If the client cannot ask, the run is refused.
-3. A skill names a script with its commit, so the code cannot change after the person approved it.
+1. The person sets a limit in `settings.toml`, the default is `low`. It applies only when an agent starts Besuch. Flags can lower it but not raise it.
+2. Above the limit, Besuch refuses and tells the agent to ask the person. The person runs the script in their own terminal and answers there. That answer also counts for agents, as long as the code stays the same. There is no second list of approved scripts.
+3. Nothing an agent does is stored as an answer.
+4. For an agent, a changed local script needs a new answer, and optional access starts switched off. The person who owns the script is not the one running it.
+5. `build` follows the same limit. A built app starts without a question, so building one would be a way around `run`.
+6. In a terminal, the question appears as usual, because a person can answer it there.
 
-MCP is the stronger boundary. An agent with a normal shell can always skip Besuch, or edit its settings file. An agent that has the Besuch tools and no shell cannot.
+Besuch recognizes an agent by the variables that agent programs set, listed in `src/agent.rs`. `CLAUDECODE` alone does not count, because editors also set it in the terminals people type in.
+
+A settings file that Besuch does not understand stops an agent's run. Falling back to the default could allow more than the person chose.
+
+The limit is no sandbox. An agent with a shell can clear the variables, edit the settings or start programs without Besuch.
+
+## Later
+
+- A hook for Claude Code that shows the permissions and the rating in Claude Code's own question. Saying yes there must also count for Besuch, or the run is refused afterwards.
+- `besuch mcp` with the tools `show` and `run`. It asks the person through the client and refuses if nobody can answer. An agent that has these tools and no shell cannot get around the limit.
+- A skill should name a script with its commit, so the code cannot change after the person approved it.
 
 ## What agent programs offer
 
@@ -30,17 +43,13 @@ Checked in the documentation of Claude Code and Codex on 2026-12-30.
 
 A hook makes the question visible. Besuch itself must enforce the limit, because a hook can be missing or fooled.
 
-## Options
+## Options we compared
 
 - **A skill and the command line only.** Little work. The limit is a convention, because the agent has a shell.
 - **MCP server.** One more way in to maintain. The limit holds where the agent has no shell.
+- **A hook for the agent program.** Shows the facts in the program's own question. Each program needs its own version.
 - **A proxy for all commands.** Besuch cannot limit ordinary programs, so this would promise safety it does not give.
 
-- **A hook for the agent program.** Shows the facts in the program's own question. Each program needs its own version.
+## Open question
 
-Recommended: the settings file first, then a hook for Claude Code, then the MCP server. No proxy.
-
-## Open questions
-
-- Does the settings file apply to people too, or only to agents?
 - Should a script's output be marked as untrusted text for the agent?

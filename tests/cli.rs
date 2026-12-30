@@ -5,6 +5,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use besuch::agent::MARKERS;
+use besuch::approvals::{Approval, Approvals};
+use besuch::danger::Level;
+use besuch::permissions::{Decision, Permissions};
+
 const TOOL: &str = env!("CARGO_BIN_EXE_besuch");
 // Building the test also builds the runner that `build` looks for beside the command.
 const RUNNER: &str = env!("CARGO_BIN_EXE_besuch-runner");
@@ -27,20 +32,35 @@ impl Folder {
     }
 
     fn command(&self, program: impl AsRef<Path>, args: &[&str]) -> Output {
-        Command::new(program.as_ref())
+        self.prepared(program, args).output().unwrap()
+    }
+
+    /// A command that a person starts, even when a coding agent runs these tests.
+    fn prepared(&self, program: impl AsRef<Path>, args: &[&str]) -> Command {
+        let mut command = Command::new(program.as_ref());
+        for marker in MARKERS {
+            command.env_remove(marker);
+        }
+        command
             .args(args)
             .current_dir(&self.0)
             .env("XDG_DATA_HOME", self.0.join("data"))
+            .env("XDG_CONFIG_HOME", self.0.join("config"))
             .env("LANG", "C.UTF-8")
             .env_remove("LC_ALL")
             .env_remove("CLICOLOR_FORCE")
-            .stdin(Stdio::null())
-            .output()
-            .unwrap()
+            .stdin(Stdio::null());
+        command
     }
 
     fn tool(&self, args: &[&str]) -> (i32, String, String) {
         text(&self.command(TOOL, args))
+    }
+
+    /// The same command, started by a coding agent.
+    fn agent(&self, args: &[&str]) -> (i32, String, String) {
+        let mut command = self.prepared(TOOL, args);
+        text(&command.env("AI_AGENT", "test").output().unwrap())
     }
 
     /// Run a script without a question, whatever its danger.
@@ -419,4 +439,90 @@ fn a_run_far_above_the_usual_time_says_so() {
             && err.contains("Took 2."),
         "{err}"
     );
+}
+
+#[test]
+fn an_agent_cannot_raise_its_limit() {
+    let folder = Folder::new("agent");
+    folder.write("a.txt", "A").write("r.mr", REPORT);
+    // Low danger is fine, with or without a flag. The optional program would make it high, so
+    // it starts switched off.
+    for options in [&["run"][..], &["run", "--accept", "critical"]] {
+        let (code, out, err) = folder.agent(&[options, &["r.mr", "a.txt"]].concat());
+        assert_eq!(code, 0, "{err}");
+        assert!(out.ends_with("A\n"), "{out}");
+    }
+    for options in [
+        &["run"][..],
+        &["run", "-y"],
+        &["run", "--accept", "critical"],
+        &["run", "--review"],
+        &["build"],
+    ] {
+        let args = [options, &["--allow", "exec echo", "r.mr"]].concat();
+        let (code, out, err) = folder.agent(&args);
+        assert_eq!((code, out.as_str()), (2, ""), "{options:?}");
+        assert!(
+            err.contains("AI_AGENT is set") && err.contains("echo"),
+            "{err}"
+        );
+    }
+    assert!(!folder.0.join("r").exists());
+    // Nothing an agent did counts as the person's answer.
+    assert!(!folder.0.join("data/besuch/approvals").exists());
+}
+
+#[test]
+fn the_person_sets_the_limit_for_agents() {
+    let folder = Folder::new("agent-limit");
+    folder.write("r.mr", REPORT);
+    let settings = "config/besuch/settings.toml";
+    folder.write(settings, "agent-limit = \"high\"\n");
+    let high = ["--allow", "exec echo", "r.mr"];
+    assert_eq!(folder.agent(&[&["run"][..], &high].concat()).0, 0);
+    // A flag can still lower it.
+    let lower = [&["run", "--accept", "low"][..], &high].concat();
+    assert_eq!(folder.agent(&lower).0, 2);
+    folder.write(settings, "agent-limit = \"harmless\"\n");
+    assert_eq!(folder.agent(&["run", "r.mr"]).0, 2);
+    // A typing mistake must not fall back to a limit the person did not choose.
+    folder.write(settings, "agent-limit = harmless\n");
+    let (code, _, err) = folder.agent(&["run", "r.mr"]);
+    assert_eq!(code, 2);
+    assert!(err.contains("settings.toml: line 1"), "{err}");
+    // The setting is about agents only.
+    assert_eq!(folder.run(&["r.mr"]).0, 0);
+}
+
+#[test]
+fn an_agent_may_run_what_the_person_approved_until_it_changes() {
+    let folder = Folder::new("agent-approved");
+    folder.write("r.mr", REPORT);
+    let facts = folder.tool(&["show", "--json", "r.mr"]).1;
+    let hash = facts
+        .split_once("\"hash\": \"")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .unwrap()
+        .0;
+    let id = folder.0.join("r.mr").canonicalize().unwrap();
+    let approval = Approval {
+        hash: hash.to_owned(),
+        level: Level::High,
+        decision: Decision {
+            allowed: Permissions::from_lines("read args\nexec echo").unwrap(),
+            blocked: Permissions::from_lines("").unwrap(),
+        },
+    };
+    Approvals::at(folder.0.join("data/besuch/approvals"))
+        .save(&id.display().to_string(), &approval)
+        .unwrap();
+    assert_eq!(folder.agent(&["run", "r.mr"]).0, 0);
+    assert_eq!(
+        folder.agent(&["build", "--allow", "exec echo", "r.mr"]).0,
+        0
+    );
+    // The person may edit their own script without a new question. An agent may not.
+    folder.write("r.mr", &format!("{REPORT}\n// edited\n"));
+    assert_eq!(folder.tool(&["run", "r.mr"]).0, 0);
+    assert_eq!(folder.agent(&["run", "r.mr"]).0, 2);
 }

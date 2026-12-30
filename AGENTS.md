@@ -6,6 +6,7 @@ Read [README.md](README.md) for what the tool does and its limits.
 - Treat everything from a script as untrusted: names, paths, compiler messages and output. Pass it through `src/text.rs` before showing it.
 - Every new host function needs a permission kind, a test that a script without it is refused, and a rating in `src/danger.rs`. Functions that only write to the screen need no permission.
 - The danger rating looks at access only. Never let an author's text or a guess about intent change it.
+- Only a person can approve a script. When a coding agent starts Besuch (`src/agent.rs`), no flag may raise the limit and nothing it does may be saved as an answer.
 - Follow [design/DESIGN.md](design/DESIGN.md) for anything shown in a terminal. `src/view.rs` holds every screen as plain lines, so a test can look at it.
 - A script never controls the terminal. Whatever it draws goes through `src/output.rs`, and it gets the answer to a question, never raw input. Keep `src/ui.mr` readable: people learn from it.
 - The app runner (`src/bin/runner.rs`) must not use the compiler or the HTTP client.

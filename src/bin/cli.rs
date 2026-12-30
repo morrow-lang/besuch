@@ -6,6 +6,7 @@ use std::io::{self, IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use besuch::agent::Agent;
 use besuch::approvals::{Approval, Approvals};
 use besuch::danger::{Level, Place};
 use besuch::fetch::{Location, Script};
@@ -265,15 +266,16 @@ fn prepare(options: &Options) -> Result<(Script, Plan), Failure> {
     Ok((script, plan))
 }
 
-/// Switches in their starting position. Only the person's own scripts start with optional
-/// permissions on.
+/// Switches in their starting position. Optional permissions start on only when a person runs
+/// a script from this computer.
 fn review(
     options: &Options,
+    agent: Option<Agent>,
     script: &Script,
     plan: &Plan,
     before: Option<&Approval>,
 ) -> Result<Review, String> {
-    let optional = if script.remote {
+    let optional = if script.remote || agent.is_some() {
         Optional::Off
     } else {
         Optional::On
@@ -290,17 +292,21 @@ fn review(
 }
 
 fn run(options: Options) -> Result<u8, Failure> {
+    let agent = Agent::here()?;
     let (script, plan) = prepare(&options)?;
     let approvals = Approvals::open()?;
     let before = approvals.get(&script.id);
-    let mut review = review(&options, &script, &plan, before.as_ref())?;
+    let mut review = review(&options, agent, &script, &plan, before.as_ref())?;
     let runs = Runs::open()?;
     let history = runs.get(&script.id);
     review.time = history.describe();
-    // An owner may edit a script on this computer without being asked again.
-    let hash = script.remote.then_some(plan.hash.as_str());
+    // An owner may edit a script on this computer without being asked again. An agent may not:
+    // it could change what the person agreed to.
+    let hash = (script.remote || agent.is_some()).then_some(plan.hash.as_str());
     let decide_now = options.review || !review.is_answered_by(before.as_ref(), hash);
-    if decide_now && let Some(code) = decide(&options, &script, &plan, &approvals, &mut review) {
+    if decide_now
+        && let Some(code) = decide(&options, agent, &script, &plan, &approvals, &mut review)
+    {
         return Ok(code);
     }
     let alarm = history.alarm();
@@ -330,6 +336,7 @@ fn run(options: Options) -> Result<u8, Failure> {
 /// Get a decision about an unknown or changed script. Returns an exit code if it must not run.
 fn decide(
     options: &Options,
+    agent: Option<Agent>,
     script: &Script,
     plan: &Plan,
     approvals: &Approvals,
@@ -345,7 +352,16 @@ fn decide(
         Heading::Script(&script.origin)
     };
     let level = review.danger().level;
-    let accepted = options.accept.is_some_and(|accept| level <= accept);
+    let accept = match agent {
+        // In a terminal the person can answer, so without `--accept` they are asked as usual.
+        Some(agent) if options.accept.is_some() || !terminal => Some(
+            options
+                .accept
+                .map_or(agent.limit, |level| level.min(agent.limit)),
+        ),
+        _ => options.accept,
+    };
+    let accepted = accept.is_some_and(|accept| level <= accept);
     // Switches that are off are worth showing, unless the person set them with --block.
     let offers = review
         .rows
@@ -370,11 +386,25 @@ fn decide(
             None => {
                 let mut lines = screen.review(heading, review, None);
                 lines.push(String::new());
-                lines.extend(screen.note(&format!(
-                    "Not run. Review these permissions in a terminal.\n\
-                     To run it without a question, add --accept {}.",
-                    level.word()
-                )));
+                let note = agent.filter(|agent| level > agent.limit).map_or_else(
+                    || {
+                        format!(
+                            "Not run. Review these permissions in a terminal.\n\
+                             To run it without a question, add --accept {}.",
+                            level.word()
+                        )
+                    },
+                    |agent| {
+                        format!(
+                            "Not run. {}\n\
+                             Ask the person to run it in their own terminal, without --accept, \
+                             and to answer the question there. Then an agent can run it too, \
+                             until its code changes.",
+                            over_limit(agent)
+                        )
+                    },
+                );
+                lines.extend(screen.note(&note));
                 say(&lines);
                 return Some(2);
             }
@@ -384,6 +414,14 @@ fn decide(
         say(&err_screen().note(&format!("Cannot remember your answer: {err}")));
     }
     None
+}
+
+fn over_limit(agent: Agent) -> String {
+    format!(
+        "{} is set, so a coding agent started this. The limit for agents is {} danger.",
+        agent.marker,
+        agent.limit.word()
+    )
 }
 
 fn show(options: &Options) -> Result<u8, Failure> {
@@ -427,7 +465,7 @@ fn show(options: &Options) -> Result<u8, Failure> {
         return Ok(0);
     }
     let (script, plan) = prepare(options)?;
-    let mut review = review(options, &script, &plan, None)?;
+    let mut review = review(options, Agent::here()?, &script, &plan, None)?;
     let history = Runs::open()?.get(&script.id);
     if options.json {
         return describe(&Facts {
@@ -496,8 +534,27 @@ fn build(options: &Options) -> Result<u8, Failure> {
     if !cfg!(unix) {
         return Err("`build` works only on Linux and macOS so far.".into());
     }
+    let agent = Agent::here()?;
     let (script, plan) = prepare(options)?;
-    let review = review(options, &script, &plan, None)?;
+    let review = review(options, agent, &script, &plan, None)?;
+    // A built app starts without a question, so building one must not be a way around `run`.
+    if let Some(agent) = agent
+        && review.danger().level > agent.limit
+        && !review.is_answered_by(
+            Approvals::open()?.get(&script.id).as_ref(),
+            Some(&plan.hash),
+        )
+    {
+        let screen = err_screen();
+        let mut lines = screen.review(Heading::Script(&script.origin), &review, None);
+        lines.push(String::new());
+        lines.extend(screen.note(&format!(
+            "Not built. {}\nAsk the person to build it in their own terminal.",
+            over_limit(agent)
+        )));
+        say(&lines);
+        return Ok(2);
+    }
     let output = options
         .output
         .clone()

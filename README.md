@@ -98,6 +98,24 @@ besuch run --accept low --block "exec git" report.mr README.md
 
 `besuch show --json report.mr README.md` prints the permissions, the danger and the usual time for another program or a coding agent.
 
+### Coding agents
+
+*This part is on the `main` branch and comes with the next release.*
+
+Agents such as Claude Code and Codex can run scripts with Besuch, but they cannot approve them. An agent may run a script up to low danger. Above that, Besuch refuses, tells the agent why, and asks for you. `--accept` cannot raise the limit.
+
+To let an agent run a more dangerous script, run it once in your own terminal and answer the question. After that, the agent can run it with the same access until the code changes. This also holds for scripts on your computer, because an agent could edit them.
+
+To change the limit, write one line into `~/.config/besuch/settings.toml`:
+
+```toml
+agent-limit = "medium"
+```
+
+It takes the levels from the table above. `harmless` is the strictest. The limit does not affect you.
+
+Besuch recognizes an agent by variables that the agent's program sets, such as `AI_AGENT`. The limit is no cage: an agent that can run any command can clear those variables, change the settings file or skip Besuch altogether.
+
 ## Write your own script
 
 Scripts are written in [Morrow](https://morrow-lang.org), a small typed language. List what the script needs in its first lines:

@@ -4,6 +4,7 @@
 //! reach, and `host` enforces it on every call. The command line adds `fetch` and
 //! `approvals`; a built app carries only `payload`, `host` and the virtual machine.
 
+pub mod agent;
 pub mod approvals;
 pub mod clock;
 pub mod danger;

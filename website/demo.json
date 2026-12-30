@@ -1,0 +1,686 @@
+[
+ {
+  "name": "report",
+  "title": "Counts lines",
+  "file": "report.mr",
+  "args": [
+   "README.md",
+   "src/main.mr"
+  ],
+  "source": "// allow: read args because it counts lines in these files\n// optional: exec git because it shows who changed each file last\n\n/// Count the lines in the files you name.\n///\n///     besuch run examples/report.mr README.md src/host.rs\n\nimport besuch\n\nimport sys\n\nimport ui\n\nfn last_author(path: String) -> String {\n    match sys.exec(\"git\", [\"log\", \"-1\", \"--format=%an\", \"--\", path], \"\") {\n        Ok(done) => done.stdout.trim(),\n        Err(_) => \"\",\n    }\n}\n\nfn help() -> String {\n    ui.overview(\n        \"report\",\n        \"Count lines, and see who changed a file last.\",\n        [\n            ui.Section(\n                title: \"Usage\",\n                items: [\n                    ui.Pair(key: \"report <file>...\", value: \"Count the lines in these files\"),\n                ],\n            ),\n        ],\n    )\n}\n\npub fn main(args: List<String>) -> Result<Unit, String> {\n    if args.is_empty() {\n        sys.println(help())\n        return Ok(())\n    }\n\n    let names = besuch.allowed(\"exec git\")\n    let mut rows: List<List<String>> = []\n    let mut total = 0\n    let mut most = 0\n    let mut largest = \"\"\n    for path in args {\n        ui.status(f\"Reading {path}\")\n        let lines = sys.read_text(path)?.trim().split(\"\\n\").len()\n        total += lines\n        if lines > most {\n            most = lines\n            largest = path\n        }\n        rows.push([path, f\"{lines}\", if names { last_author(path) } else { \"\" }])\n    }\n\n    let mut columns = [ui.Column(title: \"File\"), ui.Column(title: \"Lines\", align: ui.Align::Right)]\n    if names { columns.push(ui.Column(title: \"Last changed by\")) }\n\n    sys.println(ui.heading(\"Line report\", f\"{args.len()} files\"))\n    sys.println(\"\")\n    sys.println(ui.table(columns, rows))\n    sys.println(\"\")\n    sys.println(\n        ui.facts(\n            [\n                ui.Pair(key: \"Total\", value: f\"{total} lines\"),\n                ui.Pair(key: \"Largest file\", value: largest),\n            ],\n        ),\n    )\n    sys.println(\"\")\n    sys.println(ui.bar(most * 100 / total, 20, f\"of all lines are in {largest}\"))\n    Ok(())\n}\n",
+  "rows": [
+   {
+    "rule": "read args",
+    "reason": "it counts lines in these files",
+    "optional": false,
+    "action": "Read files",
+    "scope": "files named on the command line",
+    "place": "report.mr:49"
+   },
+   {
+    "rule": "exec git",
+    "reason": "it shows who changed each file last",
+    "optional": true,
+    "action": "Run program",
+    "scope": "\"git\"",
+    "place": "report.mr:15"
+   }
+  ],
+  "states": {
+   "10": {
+    "filled": 2,
+    "level": "Low",
+    "reason": "It can read the files you name on the command line.",
+    "worst": "Their contents end up on the screen.",
+    "output": [
+     [
+      "",
+      "  "
+     ],
+     [
+      "ink",
+      "Line report"
+     ],
+     [
+      "",
+      "  "
+     ],
+     [
+      "detail",
+      "2 files"
+     ],
+     [
+      "",
+      "\n\n  "
+     ],
+     [
+      "detail",
+      "File"
+     ],
+     [
+      "",
+      "         "
+     ],
+     [
+      "detail",
+      "Lines"
+     ],
+     [
+      "",
+      "\n  README.md       84\n  src/main.mr    216\n\n  "
+     ],
+     [
+      "ink",
+      "Total"
+     ],
+     [
+      "",
+      "            300 lines\n  "
+     ],
+     [
+      "ink",
+      "Largest file"
+     ],
+     [
+      "",
+      "     src/main.mr\n\n  "
+     ],
+     [
+      "ink",
+      "━━━━━━━━━━━━━━"
+     ],
+     [
+      "detail",
+      "──────"
+     ],
+     [
+      "",
+      "  72% of all lines are in src/main.mr\n"
+     ]
+    ]
+   },
+   "11": {
+    "filled": 4,
+    "level": "High",
+    "reason": "It can start git, which Besuch cannot limit.",
+    "worst": "It could delete your files or send them to someone.",
+    "output": [
+     [
+      "",
+      "  "
+     ],
+     [
+      "ink",
+      "Line report"
+     ],
+     [
+      "",
+      "  "
+     ],
+     [
+      "detail",
+      "2 files"
+     ],
+     [
+      "",
+      "\n\n  "
+     ],
+     [
+      "detail",
+      "File"
+     ],
+     [
+      "",
+      "         "
+     ],
+     [
+      "detail",
+      "Lines"
+     ],
+     [
+      "",
+      "  "
+     ],
+     [
+      "detail",
+      "Last changed by"
+     ],
+     [
+      "",
+      "\n  README.md       84  Anika Müller\n  src/main.mr    216  Sam Chen\n\n  "
+     ],
+     [
+      "ink",
+      "Total"
+     ],
+     [
+      "",
+      "            300 lines\n  "
+     ],
+     [
+      "ink",
+      "Largest file"
+     ],
+     [
+      "",
+      "     src/main.mr\n\n  "
+     ],
+     [
+      "ink",
+      "━━━━━━━━━━━━━━"
+     ],
+     [
+      "detail",
+      "──────"
+     ],
+     [
+      "",
+      "  72% of all lines are in src/main.mr\n"
+     ]
+    ]
+   },
+   "00": {
+    "filled": 1,
+    "level": "Harmless",
+    "reason": "It can only print text.",
+    "worst": "Misleading text on your screen.",
+    "output": [
+     [
+      "",
+      "  "
+     ],
+     [
+      "danger",
+      "Error"
+     ],
+     [
+      "",
+      "  `read args` is blocked\n"
+     ]
+    ]
+   },
+   "01": {
+    "filled": 4,
+    "level": "High",
+    "reason": "It can start git, which Besuch cannot limit.",
+    "worst": "It could delete your files or send them to someone.",
+    "output": [
+     [
+      "",
+      "  "
+     ],
+     [
+      "danger",
+      "Error"
+     ],
+     [
+      "",
+      "  `read args` is blocked\n"
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "name": "setup",
+  "title": "Sets up a computer",
+  "file": "setup.mr",
+  "args": [],
+  "source": "// allow: write ~/.config because it saves your editor settings\n// optional: exec bash because it installs a few extra tools\n// optional: env GITHUB_TOKEN because it avoids download limits\n\nimport sys\n\nimport ui\n\nfn state(done: Bool) -> String { if done { \"done\" } else { \"skipped\" } }\n\npub fn main() {\n    let saved = sys.write_text(\"../.config/editor.toml\", \"tabs = 4\\n\")\n    let tools = sys.exec(\"bash\", [\"-c\", \"echo installed\"], \"\")\n    let token = sys.env(\"GITHUB_TOKEN\")\n\n    sys.println(ui.heading(\"Setup\", \"3 steps\"))\n    sys.println(\"\")\n    sys.println(\n        ui.table(\n            [ui.Column(title: \"Step\"), ui.Column(title: \"Result\")],\n            [\n                [\"Save editor settings\", state(saved.is_ok())],\n                [\"Install extra tools\", state(tools.is_ok())],\n                [\"Sign in for downloads\", state(token.is_some())],\n            ],\n        ),\n    )\n    if !saved.is_ok() {\n        sys.println(\"\")\n        sys.println(ui.notice(ui.Tone::Note, \"Your settings stayed as they were.\"))\n    }\n}\n",
+  "rows": [
+   {
+    "rule": "write ~/.config",
+    "reason": "it saves your editor settings",
+    "optional": false,
+    "action": "Change files",
+    "scope": "\"~/.config\"",
+    "place": "setup.mr:12"
+   },
+   {
+    "rule": "exec bash",
+    "reason": "it installs a few extra tools",
+    "optional": true,
+    "action": "Run program",
+    "scope": "\"bash\"",
+    "place": "setup.mr:13"
+   },
+   {
+    "rule": "env GITHUB_TOKEN",
+    "reason": "it avoids download limits",
+    "optional": true,
+    "action": "Read variable",
+    "scope": "\"GITHUB_TOKEN\"",
+    "place": "setup.mr:14"
+   }
+  ],
+  "states": {
+   "100": {
+    "filled": 5,
+    "level": "Critical",
+    "reason": "It can change files that control your account.",
+    "worst": "It takes over your account: files, keys and logins.",
+    "output": [
+     [
+      "",
+      "  "
+     ],
+     [
+      "ink",
+      "Setup"
+     ],
+     [
+      "",
+      "  "
+     ],
+     [
+      "detail",
+      "3 steps"
+     ],
+     [
+      "",
+      "\n\n  "
+     ],
+     [
+      "detail",
+      "Step"
+     ],
+     [
+      "",
+      "                   "
+     ],
+     [
+      "detail",
+      "Result"
+     ],
+     [
+      "",
+      "\n  Save editor settings   done\n  Install extra tools    skipped\n  Sign in for downloads  skipped\n"
+     ]
+    ]
+   },
+   "101": {
+    "filled": 5,
+    "level": "Critical",
+    "reason": "It can change files that control your account.",
+    "worst": "It takes over your account: files, keys and logins.",
+    "output": [
+     [
+      "",
+      "  "
+     ],
+     [
+      "ink",
+      "Setup"
+     ],
+     [
+      "",
+      "  "
+     ],
+     [
+      "detail",
+      "3 steps"
+     ],
+     [
+      "",
+      "\n\n  "
+     ],
+     [
+      "detail",
+      "Step"
+     ],
+     [
+      "",
+      "                   "
+     ],
+     [
+      "detail",
+      "Result"
+     ],
+     [
+      "",
+      "\n  Save editor settings   done\n  Install extra tools    skipped\n  Sign in for downloads  done\n"
+     ]
+    ]
+   },
+   "110": {
+    "filled": 5,
+    "level": "Critical",
+    "reason": "It can change files that control your account.",
+    "worst": "It takes over your account: files, keys and logins.",
+    "output": [
+     [
+      "",
+      "  "
+     ],
+     [
+      "ink",
+      "Setup"
+     ],
+     [
+      "",
+      "  "
+     ],
+     [
+      "detail",
+      "3 steps"
+     ],
+     [
+      "",
+      "\n\n  "
+     ],
+     [
+      "detail",
+      "Step"
+     ],
+     [
+      "",
+      "                   "
+     ],
+     [
+      "detail",
+      "Result"
+     ],
+     [
+      "",
+      "\n  Save editor settings   done\n  Install extra tools    done\n  Sign in for downloads  skipped\n"
+     ]
+    ]
+   },
+   "111": {
+    "filled": 5,
+    "level": "Critical",
+    "reason": "It can change files that control your account.",
+    "worst": "It takes over your account: files, keys and logins.",
+    "output": [
+     [
+      "",
+      "  "
+     ],
+     [
+      "ink",
+      "Setup"
+     ],
+     [
+      "",
+      "  "
+     ],
+     [
+      "detail",
+      "3 steps"
+     ],
+     [
+      "",
+      "\n\n  "
+     ],
+     [
+      "detail",
+      "Step"
+     ],
+     [
+      "",
+      "                   "
+     ],
+     [
+      "detail",
+      "Result"
+     ],
+     [
+      "",
+      "\n  Save editor settings   done\n  Install extra tools    done\n  Sign in for downloads  done\n"
+     ]
+    ]
+   },
+   "000": {
+    "filled": 1,
+    "level": "Harmless",
+    "reason": "It can only print text.",
+    "worst": "Misleading text on your screen.",
+    "output": [
+     [
+      "",
+      "  "
+     ],
+     [
+      "ink",
+      "Setup"
+     ],
+     [
+      "",
+      "  "
+     ],
+     [
+      "detail",
+      "3 steps"
+     ],
+     [
+      "",
+      "\n\n  "
+     ],
+     [
+      "detail",
+      "Step"
+     ],
+     [
+      "",
+      "                   "
+     ],
+     [
+      "detail",
+      "Result"
+     ],
+     [
+      "",
+      "\n  Save editor settings   skipped\n  Install extra tools    skipped\n  Sign in for downloads  skipped\n\n  "
+     ],
+     [
+      "caution",
+      "Note"
+     ],
+     [
+      "",
+      "  Your settings stayed as they were.\n"
+     ]
+    ]
+   },
+   "010": {
+    "filled": 5,
+    "level": "Critical",
+    "reason": "It can start bash, which can run any command.",
+    "worst": "It takes over your account: files, keys and logins.",
+    "output": [
+     [
+      "",
+      "  "
+     ],
+     [
+      "ink",
+      "Setup"
+     ],
+     [
+      "",
+      "  "
+     ],
+     [
+      "detail",
+      "3 steps"
+     ],
+     [
+      "",
+      "\n\n  "
+     ],
+     [
+      "detail",
+      "Step"
+     ],
+     [
+      "",
+      "                   "
+     ],
+     [
+      "detail",
+      "Result"
+     ],
+     [
+      "",
+      "\n  Save editor settings   skipped\n  Install extra tools    done\n  Sign in for downloads  skipped\n\n  "
+     ],
+     [
+      "caution",
+      "Note"
+     ],
+     [
+      "",
+      "  Your settings stayed as they were.\n"
+     ]
+    ]
+   },
+   "001": {
+    "filled": 3,
+    "level": "Medium",
+    "reason": "It can read GITHUB_TOKEN, which looks like a secret.",
+    "worst": "Your keys end up on screen or in a file it writes.",
+    "output": [
+     [
+      "",
+      "  "
+     ],
+     [
+      "ink",
+      "Setup"
+     ],
+     [
+      "",
+      "  "
+     ],
+     [
+      "detail",
+      "3 steps"
+     ],
+     [
+      "",
+      "\n\n  "
+     ],
+     [
+      "detail",
+      "Step"
+     ],
+     [
+      "",
+      "                   "
+     ],
+     [
+      "detail",
+      "Result"
+     ],
+     [
+      "",
+      "\n  Save editor settings   skipped\n  Install extra tools    skipped\n  Sign in for downloads  done\n\n  "
+     ],
+     [
+      "caution",
+      "Note"
+     ],
+     [
+      "",
+      "  Your settings stayed as they were.\n"
+     ]
+    ]
+   },
+   "011": {
+    "filled": 5,
+    "level": "Critical",
+    "reason": "It can start bash, which can run any command.",
+    "worst": "It takes over your account: files, keys and logins.",
+    "output": [
+     [
+      "",
+      "  "
+     ],
+     [
+      "ink",
+      "Setup"
+     ],
+     [
+      "",
+      "  "
+     ],
+     [
+      "detail",
+      "3 steps"
+     ],
+     [
+      "",
+      "\n\n  "
+     ],
+     [
+      "detail",
+      "Step"
+     ],
+     [
+      "",
+      "                   "
+     ],
+     [
+      "detail",
+      "Result"
+     ],
+     [
+      "",
+      "\n  Save editor settings   skipped\n  Install extra tools    done\n  Sign in for downloads  done\n\n  "
+     ],
+     [
+      "caution",
+      "Note"
+     ],
+     [
+      "",
+      "  Your settings stayed as they were.\n"
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "name": "hello",
+  "title": "Says hello",
+  "file": "hello.mr",
+  "args": [],
+  "source": "// optional: clock because it likes to know how late it is\n\nimport sys\n\npub fn main() {\n    sys.println(\"  Hello! Thanks for having me.\")\n    if sys.now_ms() > 0 {\n        sys.println(\"  Is it past nine already? Somewhere it is.\")\n    }\n}\n",
+  "rows": [
+   {
+    "rule": "clock",
+    "reason": "it likes to know how late it is",
+    "optional": true,
+    "action": "See current time",
+    "scope": "",
+    "place": "hello.mr:7"
+   }
+  ],
+  "states": {
+   "0": {
+    "filled": 1,
+    "level": "Harmless",
+    "reason": "It can only print text.",
+    "worst": "Misleading text on your screen.",
+    "output": [
+     [
+      "",
+      "  Hello! Thanks for having me.\n"
+     ]
+    ]
+   },
+   "1": {
+    "filled": 1,
+    "level": "Harmless",
+    "reason": "It can only print text and see the time or your input.",
+    "worst": "Misleading text on your screen.",
+    "output": [
+     [
+      "",
+      "  Hello! Thanks for having me.\n  Is it past nine already? Somewhere it is.\n"
+     ]
+    ]
+   }
+  }
+ }
+]

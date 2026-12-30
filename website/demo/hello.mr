@@ -1,0 +1,10 @@
+// optional: clock because it likes to know how late it is
+
+import sys
+
+pub fn main() {
+    sys.println("  Hello! Thanks for having me.")
+    if sys.now_ms() > 0 {
+        sys.println("  Is it past nine already? Somewhere it is.")
+    }
+}

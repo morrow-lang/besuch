@@ -1,0 +1,32 @@
+// allow: write ~/.config because it saves your editor settings
+// optional: exec bash because it installs a few extra tools
+// optional: env GITHUB_TOKEN because it avoids download limits
+
+import sys
+
+import ui
+
+fn state(done: Bool) -> String { if done { "done" } else { "skipped" } }
+
+pub fn main() {
+    let saved = sys.write_text("../.config/editor.toml", "tabs = 4\n")
+    let tools = sys.exec("bash", ["-c", "echo installed"], "")
+    let token = sys.env("GITHUB_TOKEN")
+
+    sys.println(ui.heading("Setup", "3 steps"))
+    sys.println("")
+    sys.println(
+        ui.table(
+            [ui.Column(title: "Step"), ui.Column(title: "Result")],
+            [
+                ["Save editor settings", state(saved.is_ok())],
+                ["Install extra tools", state(tools.is_ok())],
+                ["Sign in for downloads", state(token.is_some())],
+            ],
+        ),
+    )
+    if !saved.is_ok() {
+        sys.println("")
+        sys.println(ui.notice(ui.Tone::Note, "Your settings stayed as they were."))
+    }
+}

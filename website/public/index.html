@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Besuch: run a script from GitHub and choose what it may do</title>
+  <meta name="description" content="Besuch shows what a small script wants before it runs, rates the danger and lets you switch parts off. Try it on three scripts. For Linux and macOS.">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#10151c">
+  <link rel="canonical" href="https://besuch.nheer.io/">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://besuch.nheer.io/">
+  <meta property="og:title" content="Besuch: run a script and choose what it may do">
+  <meta property="og:description" content="See what a script wants before it runs, how dangerous that is, and switch parts off.">
+  <meta property="og:image" content="https://besuch.nheer.io/social.png">
+  <meta property="og:image:alt" content="A sheet of paper with a suitcase waves at three doors. One is open.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="alternate" type="application/atom+xml" title="Besuch releases" href="https://github.com/morrow-lang/besuch/releases.atom">
+  <link rel="icon" href="/icon.png">
+  <link rel="preload" href="/fonts/maple-mono-bold.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="band top">
+  <a class="brand" href="/"><img src="/icon.png" alt="" width="40" height="40">Besuch</a>
+  <nav aria-label="Main">
+    <a href="#demo">Demo</a>
+    <a class="extra" href="#write">Write a script</a>
+    <a href="/changelog">Changelog</a>
+    <a href="https://github.com/morrow-lang/besuch" data-event="github">GitHub</a>
+  </nav>
+</header>
+<main id="main">
+  <section class="band hero">
+    <div>
+      <h1>Run scripts from GitHub and choose what they may do</h1>
+      <p>Before a script starts, Besuch shows what it wants and how dangerous that is. You can switch off any part you don’t like.</p>
+      <div class="copy"><code>brew install niklas-heer/tap/besuch</code><button type="button" data-copy hidden>Copy</button></div>
+      <p class="small">Version {{version}} for Linux and macOS. <a href="#install">Omarchy, Arch, Nix and downloads</a></p>
+    </div>
+    <img src="/guest.webp" alt="A sheet of paper with a suitcase waves at three doors. Only the middle one is open." width="1044" height="760" fetchpriority="high">
+  </section>
+
+  <section class="band demo" id="demo" aria-labelledby="demo-title">
+    <div class="head">
+      <h2 id="demo-title">Try it with three scripts</h2>
+      <p>Pick a script, open or close its doors, then run it. Everything you see here was recorded with the real command. Your browser runs nothing.</p>
+    </div>
+    <div class="tabs" role="group" aria-label="Script">{{tabs}}</div>
+    <div class="stage">
+      <div class="hall">
+        <div class="doors" id="doors">{{doors}}</div>
+        <p class="hint">Click a door to open or close it.</p>
+      </div>
+      <div class="term">
+        <div class="screen" id="screen" tabindex="0" role="group" aria-label="Permission prompt. Use the arrow keys, Space and y." aria-describedby="verdict">{{prompt}}</div>
+        <div class="act">
+          <button type="button" id="run" hidden>Run script</button>
+          <form id="confirm" hidden><label for="word">Type <b>run</b> and press Enter</label><input id="word" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="16"><button>Run script</button></form>
+          <button type="button" id="again" class="quiet" hidden>Ask again</button>
+        </div>
+      </div>
+    </div>
+    <p class="sr" role="status" id="say"></p>
+    <noscript><p>Turn on JavaScript to flip the switches. The screen above shows the first question.</p></noscript>
+  </section>
+
+  <section class="band levels" aria-labelledby="levels-title">
+    <div class="head">
+      <h2 id="levels-title">Five levels of danger</h2>
+      <p>The rating only looks at what the script could reach. It ignores what the author says about it, and it changes as soon as you flip a switch.</p>
+    </div>
+    <ol>
+      <li class="l1"><i aria-hidden="true"></i><h3>Harmless</h3><p>It prints text. Besuch runs it without a question.</p></li>
+      <li class="l2"><i aria-hidden="true"></i><h3>Low</h3><p>It reads the files you name.</p></li>
+      <li class="l3"><i aria-hidden="true"></i><h3>Medium</h3><p>It changes files in a project, or reads your keys.</p></li>
+      <li class="l4"><i aria-hidden="true"></i><h3>High</h3><p>It starts another program, such as git. You type <code>run</code> to allow it.</p></li>
+      <li class="l5"><i aria-hidden="true"></i><h3>Critical</h3><p>It could take over your account, for example through your shell settings.</p></li>
+    </ol>
+  </section>
+
+  <section class="band write" id="write" aria-labelledby="write-title">
+    <div class="head">
+      <h2 id="write-title">Write a script people can trust</h2>
+      <p>Scripts are written in <a href="https://morrow-lang.org/">Morrow</a>, a small typed language. List what your script needs in its first lines and say why. If the code can reach anything else, Besuch refuses to start it.</p>
+    </div>
+    <div class="pair">
+      <figure>
+        <figcaption>report.mr</figcaption>
+        <pre tabindex="0" aria-label="Source of report.mr"><code>{{source}}</code></pre>
+      </figure>
+      <div class="notes">
+        <h3>Optional parts</h3>
+        <p>Mark access as <code>optional</code> when the script also works without it. A blocked call returns an ordinary error, and <code>besuch.allowed</code> tells you in advance.</p>
+        <h3>Output that looks right</h3>
+        <p>The <code>ui</code> module draws tables, bars and help screens. Colors adapt to dark and light terminals and disappear in a pipe.</p>
+        <figure class="term"><figcaption class="sr">What report.mr prints</figcaption><pre class="screen" tabindex="0" aria-label="Output of report.mr">{{output}}</pre></figure>
+      </div>
+    </div>
+  </section>
+
+  <section class="band keep" aria-labelledby="keep-title">
+    <div>
+      <h2 id="keep-title">Turn it into one file</h2>
+      <p>If you want to keep a script, build an app from it. The app needs nothing else installed, and nobody can give it more access later.</p>
+      <pre tabindex="0" aria-label="Build example"><code><b>besuch build -o report report.mr</b>
+./report README.md</code></pre>
+    </div>
+    <dl>
+      <div><dt>Size of a small app on Linux</dt><dd>0.8 MB</dd></div>
+      <div><dt>Start to finish on a laptop</dt><dd>1 ms</dd></div>
+    </dl>
+  </section>
+
+  <section class="band limits" aria-labelledby="limits-title">
+    <h2 id="limits-title">What Besuch cannot do</h2>
+    <ul>
+      <li>It shows what a script could do. A script can still misuse the access you give it.</li>
+      <li>A program that a script starts can do anything you can do. That is why it rates high.</li>
+      <li>Scripts have no network access yet.</li>
+      <li>There is no Windows version yet.</li>
+    </ul>
+  </section>
+
+  <section class="band install" id="install" aria-labelledby="install-title">
+    <h2 id="install-title">Install</h2>
+    <div class="ways">
+      <div><h3>Homebrew</h3><div class="copy"><code>brew install niklas-heer/tap/besuch</code><button type="button" data-copy hidden>Copy</button></div></div>
+      <div><h3>Omarchy</h3><div class="copy"><code>omarchy pkg add besuch</code><button type="button" data-copy hidden>Copy</button></div><p>Add the <a href="https://packages.nheer.io/#arch">[nheer] repository</a> first.</p></div>
+      <div><h3>Arch Linux</h3><div class="copy"><code>sudo pacman -S nheer/besuch</code><button type="button" data-copy hidden>Copy</button></div><p>Add the <a href="https://packages.nheer.io/#arch">[nheer] repository</a> first.</p></div>
+      <div><h3>Nix</h3><div class="copy"><code>nix run github:morrow-lang/besuch</code><button type="button" data-copy hidden>Copy</button></div></div>
+    </div>
+    <h3>Run a first script</h3>
+    <div class="copy wide"><code>besuch run github.com/morrow-lang/besuch/examples/report.mr README.md</code><button type="button" data-copy hidden>Copy</button></div>
+    <p>You can also <a href="https://github.com/morrow-lang/besuch/releases/latest" data-event="install">download a file</a> for Linux or macOS.</p>
+  </section>
+</main>
+<footer class="band">
+  <p>Besuch is German for a visit. Built by <a href="https://nheer.com/">Niklas Heer</a>.</p>
+  <nav aria-label="Footer">
+    <a href="/changelog">Changelog</a>
+    <a href="https://github.com/morrow-lang/besuch" data-event="github">GitHub</a>
+    <a href="https://github.com/morrow-lang/besuch/blob/main/LICENSE">MIT license</a>
+    <a href="https://morrow-lang.org/">Morrow</a>
+    <a href="https://nheer.io/?v=1">More projects</a>
+    <a href="https://nheer.com/imprint/">Imprint</a>
+  </nav>
+  <p class="small">This site counts page views and a few clicks per day, such as running the demo. It sets no cookies and stores nothing about you.</p>
+</footer>
+</body>
+</html>

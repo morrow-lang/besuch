@@ -1,0 +1,55 @@
+[package]
+name = "morrow-tool"
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT"
+publish = false
+description = "Run Morrow scripts from GitHub with permissions you can read first, or build them into one file"
+default-run = "morrow-tool"
+
+[[bin]]
+name = "morrow-tool"
+path = "src/bin/cli.rs"
+
+# Attached to every built app. It has no compiler and no HTTP client.
+[[bin]]
+name = "morrow-tool-runner"
+path = "src/bin/runner.rs"
+
+[dependencies]
+morrow = { package = "morrow-lang", version = "1.6", default-features = false, features = ["compiler", "stdlib", "regex"] }
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+# `ring` instead of the default `aws-lc-rs`, which does not link into a static musl build with
+# the system's C compiler.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+overflow-checks = true
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[lints.clippy]
+pedantic = { level = "deny", priority = -1 }
+nursery = { level = "deny", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+unreachable = "deny"
+unimplemented = "deny"
+todo = "deny"
+string_slice = "deny"
+panic = "deny"
+exit = "deny"
+as_conversions = "deny"
+missing_errors_doc = "allow"
+must_use_candidate = "allow"
+module_name_repetitions = "allow"

@@ -1,0 +1,237 @@
+//! Runs the real commands on real files.
+#![allow(clippy::unwrap_used, clippy::panic)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+const TOOL: &str = env!("CARGO_BIN_EXE_morrow-tool");
+// Building the test also builds the runner that `build` looks for beside the command.
+const RUNNER: &str = env!("CARGO_BIN_EXE_morrow-tool-runner");
+
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("morrow-tool-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn write(&self, name: &str, text: &str) -> &Self {
+        let path = self.0.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+        self
+    }
+
+    fn command(&self, program: impl AsRef<Path>, args: &[&str]) -> Output {
+        Command::new(program.as_ref())
+            .args(args)
+            .current_dir(&self.0)
+            .env("XDG_DATA_HOME", self.0.join("data"))
+            .stdin(Stdio::null())
+            .output()
+            .unwrap()
+    }
+
+    fn tool(&self, args: &[&str]) -> (i32, String, String) {
+        text(&self.command(TOOL, args))
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn text(output: &Output) -> (i32, String, String) {
+    (
+        output.status.code().unwrap(),
+        String::from_utf8(output.stdout.clone()).unwrap(),
+        String::from_utf8(output.stderr.clone()).unwrap(),
+    )
+}
+
+const PRINT: &str = "import sys\npub fn main(args: List<String>) -> Result<Unit, String> {\n    \
+                     for path in args { sys.println(sys.read_text(path)?) }\n    Ok(())\n}\n";
+
+#[test]
+fn undeclared_access_is_refused_before_any_code_runs() {
+    let folder = Folder::new("undeclared");
+    folder.write(
+        "a.mr",
+        "import sys\nfn hidden(p: String) -> Result<String, String> { sys.read_text(p) }\n\
+         pub fn main() -> Result<Unit, String> {\n    sys.println(\"started\")\n    \
+         sys.println(hidden(\"a.mr\")?)\n    Ok(())\n}\n",
+    );
+    let (code, out, err) = folder.tool(&["run", "a.mr"]);
+    assert_eq!((code, out.as_str()), (2, ""));
+    assert!(
+        err.contains("read files") && err.contains("// allow: read <path>"),
+        "{err}"
+    );
+
+    let (code, out, _) = folder.tool(&["run", "--allow", "read ./", "a.mr"]);
+    assert_eq!(code, 0);
+    assert!(out.starts_with("started\nimport sys"), "{out}");
+}
+
+#[test]
+fn reads_stay_inside_the_declared_folder() {
+    let folder = Folder::new("scope");
+    folder
+        .write("p.mr", &format!("// allow: read ./in\n{PRINT}"))
+        .write("in/ok.txt", "fine")
+        .write("inside.txt", "secret")
+        .write("out/no.txt", "secret");
+    std::os::unix::fs::symlink("../out/no.txt", folder.0.join("in/link")).unwrap();
+    let (code, out, _) = folder.tool(&["run", "p.mr", "in/../in/ok.txt"]);
+    assert_eq!((code, out.as_str()), (0, "fine\n"));
+    let absolute = folder.0.join("out/no.txt").display().to_string();
+    for path in [
+        "in/../out/no.txt",
+        "in/link",
+        "inside.txt",
+        "in/no/../../out/no.txt",
+        &absolute,
+    ] {
+        let (code, out, err) = folder.tool(&["run", "p.mr", path]);
+        assert_eq!((code, out.as_str()), (1, ""), "{path}");
+        assert!(
+            err.contains("outside this program's permissions"),
+            "{path}: {err}"
+        );
+    }
+}
+
+#[test]
+fn args_scope_covers_only_named_files() {
+    let folder = Folder::new("args");
+    folder
+        .write("a.txt", "A")
+        .write("b.txt", "B")
+        .write("p.mr", &format!("// allow: read args\n{PRINT}"))
+        .write(
+            "sneaky.mr",
+            "// allow: read args\nimport sys\npub fn main(args: List<String>) \
+             -> Result<String, String> { sys.read_text(\"b.txt\") }\n",
+        );
+    assert_eq!(folder.tool(&["run", "p.mr", "a.txt"]).1, "A\n");
+    let (code, out, _) = folder.tool(&["run", "sneaky.mr", "a.txt"]);
+    assert_eq!((code, out.as_str()), (1, ""));
+}
+
+#[test]
+fn writes_cannot_leave_through_a_dangling_link() {
+    let folder = Folder::new("dangling");
+    fs::create_dir_all(folder.0.join("in")).unwrap();
+    fs::create_dir_all(folder.0.join("out")).unwrap();
+    std::os::unix::fs::symlink("../out/new", folder.0.join("in/link")).unwrap();
+    for call in [
+        "append_text(\"in/link\", \"x\")",
+        "write_text(\"in/link\", \"x\")",
+        "make_dir(\"in/link\")",
+    ] {
+        folder.write(
+            "w.mr",
+            &format!("// allow: write ./in\nimport sys\npub fn main() -> Result<Unit, String> {{ sys.{call} }}\n"),
+        );
+        assert_eq!(folder.tool(&["run", "w.mr"]).0, 1, "{call}");
+        assert!(!folder.0.join("out/new").exists(), "{call}");
+    }
+    folder.write(
+        "w.mr",
+        "// allow: write ./in\nimport sys\npub fn main() -> Result<Unit, String> {\n    \
+         sys.write_text(\"in/new.txt\", \"one\")?\n    sys.append_text(\"in/new.txt\", \"two\")\n}\n",
+    );
+    assert_eq!(folder.tool(&["run", "w.mr"]).0, 0);
+    assert_eq!(
+        fs::read_to_string(folder.0.join("in/new.txt")).unwrap(),
+        "onetwo"
+    );
+}
+
+#[test]
+fn env_and_exec_allow_only_the_named_ones() {
+    let folder = Folder::new("names");
+    folder.write(
+        "p.mr",
+        "// allow: env PATH\n// allow: exec echo\nimport sys\n\
+         pub fn main(args: List<String>) -> Result<Unit, String> {\n    \
+         if args.contains(\"home\") { sys.println(sys.env(\"HOME\").unwrap_or(\"-\")) }\n    \
+         if args.contains(\"ls\") { let _ = sys.exec(\"ls\", [], \"\")? }\n    \
+         let done = sys.exec(\"echo\", [\"hi\"], \"\")?\n    sys.print(done.stdout)\n    Ok(())\n}\n",
+    );
+    assert_eq!(folder.tool(&["run", "p.mr"]).1, "hi\n");
+    for arg in ["home", "ls"] {
+        let (code, out, err) = folder.tool(&["run", "p.mr", arg]);
+        assert_eq!((code, out.as_str()), (1, ""), "{arg}: {err}");
+    }
+}
+
+#[test]
+fn built_apps_run_alone_with_fixed_permissions() {
+    assert!(Path::new(RUNNER).is_file());
+    let folder = Folder::new("build");
+    folder
+        .write(
+            "src/p.mr",
+            &format!(
+                "// allow: read ./in\nimport words\n{PRINT}pub fn hi() -> String {{ words.hi() }}\n"
+            ),
+        )
+        .write("src/words.mr", "pub fn hi() -> String { \"hi\" }\n")
+        .write("in/a.txt", "A")
+        .write("b.txt", "B");
+    let (code, out, err) = folder.tool(&["build", "-o", "app", "src/p.mr"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("read files: ./in"), "{out}");
+    fs::remove_dir_all(folder.0.join("src")).unwrap();
+
+    let app = folder.0.join("app");
+    assert_eq!(text(&folder.command(&app, &["in/a.txt"])).1, "A\n");
+    let (code, out, _) = text(&folder.command(&app, &["b.txt", "--allow", "read *"]));
+    assert_eq!((code, out.as_str()), (1, ""));
+
+    let (code, out, _) = folder.tool(&["show", "app"]);
+    assert_eq!(code, 0);
+    assert!(
+        out.contains("read files: ./in") && !out.contains("WARNING"),
+        "{out}"
+    );
+    let mut changed = fs::read(&app).unwrap();
+    changed[100] ^= 1;
+    fs::write(folder.0.join("fake"), changed).unwrap();
+    assert!(folder.tool(&["show", "fake"]).1.contains("WARNING"));
+
+    folder
+        .write("p.mr", "pub fn main() {}\n")
+        .write("keep", "mine");
+    assert_eq!(folder.tool(&["build", "-o", "keep", "p.mr"]).0, 2);
+    assert_eq!(fs::read_to_string(folder.0.join("keep")).unwrap(), "mine");
+}
+
+#[test]
+fn exit_codes_and_results_reach_the_shell() {
+    let folder = Folder::new("exit");
+    for (body, code, out, err) in [
+        ("() { sys.exit(7) }", 7, "", ""),
+        ("() -> Int { 42 }", 0, "42\n", ""),
+        (
+            "() -> Result<Unit, String> { Err(\"no\") }",
+            1,
+            "",
+            "error: no\n",
+        ),
+    ] {
+        folder.write("e.mr", &format!("import sys\npub fn main{body}\n"));
+        assert_eq!(
+            folder.tool(&["run", "e.mr"]),
+            (code, out.into(), err.into()),
+            "{body}"
+        );
+    }
+}

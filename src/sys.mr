@@ -1,0 +1,82 @@
+//! CLI host interface for standalone scripts, provided by the tool.
+//! Every function except the output, `args`, and `exit` group needs a matching `// allow:` line.
+
+/// What a path names on disk.
+pub enum PathKind {
+    Missing,
+    File,
+    Dir,
+    Other,
+}
+
+/// One entry of a directory listing.
+pub record DirEntry {
+    name: String,
+    kind: PathKind,
+}
+
+/// The exit code and captured output of a finished child process.
+pub record ExecResult {
+    code: Int,
+    stdout: String,
+    stderr: String,
+}
+
+/// The script arguments given after `--` (always allowed).
+pub extern fn args() -> List<String>
+
+/// Write `text` to stdout (always allowed).
+pub extern fn print(text: String)
+
+/// Write `text` and a newline to stdout (always allowed).
+pub extern fn println(text: String)
+
+/// Write `text` to stderr (always allowed).
+pub extern fn eprint(text: String)
+
+/// Write `text` and a newline to stderr (always allowed).
+pub extern fn eprintln(text: String)
+
+/// Stop the script and exit the process with `code` (always allowed).
+pub extern fn exit(code: Int)
+
+/// Read all of stdin as UTF-8 (needs `stdin`).
+pub extern fn read_stdin() -> Result<String, String>
+
+/// Read one line of stdin without its line ending, or `None` at end of input
+/// (needs `stdin`).
+pub extern fn read_line() -> Option<String>
+
+/// The current working directory (needs `read`).
+pub extern fn cwd() -> Result<String, String>
+
+/// Read a UTF-8 text file (needs `read`).
+pub extern fn read_text(path: String) -> Result<String, String>
+
+/// List a directory, sorted by name (needs `read`).
+pub extern fn list_dir(path: String) -> Result<List<DirEntry>, String>
+
+/// What `path` names on disk (needs `read`).
+pub extern fn path_kind(path: String) -> PathKind
+
+/// Replace a file's contents atomically (needs `write`).
+pub extern fn write_text(path: String, text: String) -> Result<Unit, String>
+
+/// Append to a file, creating it if needed (needs `write`).
+pub extern fn append_text(path: String, text: String) -> Result<Unit, String>
+
+/// Create a directory and its missing parents (needs `write`).
+pub extern fn make_dir(path: String) -> Result<Unit, String>
+
+/// Remove a file or an empty directory (needs `write`).
+pub extern fn remove(path: String) -> Result<Unit, String>
+
+/// An environment variable, or `None` when it is unset (needs `env`).
+pub extern fn env(name: String) -> Option<String>
+
+/// Run `cmd` directly (no shell) with `args`, an empty environment, and `stdin` piped in
+/// (needs `exec`).
+pub extern fn exec(cmd: String, args: List<String>, stdin: String) -> Result<ExecResult, String>
+
+/// Milliseconds since the Unix epoch (needs `clock`).
+pub extern fn now_ms() -> Int

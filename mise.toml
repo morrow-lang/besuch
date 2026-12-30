@@ -1,0 +1,30 @@
+[tasks.check]
+description = "Check formatting, lints, tests and decision records"
+run = [
+  "cargo fmt --check",
+  "cargo clippy --all-targets -- -D warnings",
+  "cargo test",
+  "vrdx validate",
+]
+
+[tasks.dist]
+description = "Build one static Linux command with the app runner inside it"
+run = '''
+set -eu
+# musl, because looking up names in a static glibc program can crash.
+target=$(uname -m)-unknown-linux-musl
+rm -f dist/morrow-tool
+out="${CARGO_TARGET_DIR:-target}/$target/release"
+export CC=cc
+cargo build --release --target "$target" --bin morrow-tool-runner
+mkdir -p dist
+cp "$out/morrow-tool-runner" dist/runner
+RUNNER="$PWD/dist/runner" cargo build --release --target "$target" --bin morrow-tool
+cp "$out/morrow-tool" dist/morrow-tool
+rm dist/runner
+ls -l dist
+'''
+
+[tasks.clean-debug]
+description = "Remove debug builds"
+run = "cargo clean --profile dev"

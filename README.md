@@ -174,7 +174,7 @@ besuch build -o report report.mr
 ./report README.md
 ```
 
-The app is one file of about 0.8 MB on Linux. It has the permissions listed in the script, and nobody can widen them later. `besuch show ./report` prints them.
+The app is one file of about 1 MB on Linux. It has the permissions listed in the script, and nobody can widen them later. `besuch show ./report` prints them.
 
 ## Limits
 

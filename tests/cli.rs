@@ -359,9 +359,8 @@ fn pipes_get_plain_text_from_the_kit() {
         folder.tool(&["run", "k.mr"]),
         (0, expected.into(), String::new())
     );
-    let colored = Command::new(TOOL)
-        .args(["run", "k.mr"])
-        .current_dir(&folder.0)
+    let colored = folder
+        .prepared(TOOL, &["run", "k.mr"])
         .env("CLICOLOR_FORCE", "1")
         .env_remove("NO_COLOR")
         .output()

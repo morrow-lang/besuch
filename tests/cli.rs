@@ -2,6 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -525,4 +526,113 @@ fn an_agent_may_run_what_the_person_approved_until_it_changes() {
     folder.write("r.mr", &format!("{REPORT}\n// edited\n"));
     assert_eq!(folder.tool(&["run", "r.mr"]).0, 0);
     assert_eq!(folder.agent(&["run", "r.mr"]).0, 2);
+}
+
+/// What Claude Code would run after a yes, with the text it shows, or `None` without a question.
+fn claude_asks(folder: &Folder, mode: &str, command: &str) -> Option<(String, String)> {
+    let request = serde_json::json!({
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "permission_mode": mode,
+        "cwd": folder.0,
+        "tool_input": {"command": command, "timeout": 5000},
+    });
+    let mut hook = folder
+        .prepared(TOOL, &["hook", "claude-code"])
+        .env("AI_AGENT", "test")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = hook.stdin.take().unwrap();
+    input.write_all(request.to_string().as_bytes()).unwrap();
+    drop(input);
+    let (code, out, _) = text(&hook.wait_with_output().unwrap());
+    assert_eq!(code, 0);
+    if out.is_empty() {
+        return None;
+    }
+    let answer: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let answer = &answer["hookSpecificOutput"];
+    assert_eq!(answer["permissionDecision"], "ask");
+    assert_eq!(answer["updatedInput"]["timeout"], 5000);
+    let field = |value: &serde_json::Value| value.as_str().unwrap().to_owned();
+    Some((
+        field(&answer["updatedInput"]["command"]),
+        field(&answer["permissionDecisionReason"]),
+    ))
+}
+
+/// Run a changed command as Claude Code does after a yes.
+fn yes(folder: &Folder, command: &str) -> i32 {
+    let words: Vec<_> = command.split(' ').skip(1).collect();
+    folder.agent(&words).0
+}
+
+#[test]
+fn a_yes_in_claude_code_counts_for_the_code_that_was_shown() {
+    let folder = Folder::new("hook");
+    let greedy = REPORT.replace("optional: exec", "allow: exec");
+    folder.write("r.mr", &greedy);
+    let (command, shown) = claude_asks(&folder, "default", "besuch run r.mr").unwrap();
+    assert!(command.starts_with("besuch run --ticket ") && command.ends_with(" r.mr"));
+    for part in ["Run program", "Danger: high", "Worst case", "limit is low"] {
+        assert!(shown.contains(part), "{shown}");
+    }
+    // Asking changes nothing. Neither does a ticket the agent made up, or read from the disk.
+    assert_eq!(folder.agent(&["run", "r.mr"]).0, 2);
+    let ticket = command.split(' ').nth(3).unwrap();
+    for file in fs::read_dir(folder.0.join("data/besuch/tickets")).unwrap() {
+        let file = file.unwrap();
+        let text = fs::read_to_string(file.path()).unwrap();
+        assert!(!text.contains(ticket), "{text}");
+        let guess = text.split(' ').next().unwrap();
+        assert_eq!(folder.agent(&["run", "--ticket", guess, "r.mr"]).0, 2);
+    }
+    // A yes covers later runs too, until the code changes.
+    assert_eq!(yes(&folder, &command), 0);
+    assert_eq!(folder.agent(&["run", "r.mr"]).0, 0);
+    assert_eq!(claude_asks(&folder, "default", "besuch run r.mr"), None);
+    folder.write("r.mr", &format!("{greedy}// edited\n"));
+    assert_eq!(folder.agent(&["run", "r.mr"]).0, 2);
+    assert_eq!(yes(&folder, &command), 2, "a ticket works once");
+
+    // The code may also change between the question and the run, or the agent may ask for more.
+    let (command, _) = claude_asks(&folder, "default", "besuch run r.mr").unwrap();
+    folder.write("r.mr", &greedy.replace("hello", "bye"));
+    assert_eq!(yes(&folder, &command), 2);
+    let (command, _) = claude_asks(&folder, "default", "besuch run r.mr").unwrap();
+    let ticket = command.split(' ').nth(3).unwrap();
+    let wider = ["run", "--ticket", ticket, "--allow", "exec sh", "r.mr"];
+    assert_eq!(folder.agent(&wider).0, 2);
+    folder.write("other.mr", &greedy);
+    let (command, _) = claude_asks(&folder, "default", "besuch run r.mr").unwrap();
+    assert_eq!(yes(&folder, &command.replace(" r.mr", " other.mr")), 2);
+}
+
+#[test]
+fn claude_code_asks_only_when_a_yes_helps() {
+    let folder = Folder::new("hook-silent");
+    let greedy = REPORT.replace("optional: exec", "allow: exec");
+    folder
+        .write("in/r.mr", &greedy)
+        .write("low.mr", REPORT)
+        .write("critical.mr", &greedy.replace("exec echo", "exec sh"));
+    let ask = |mode: &str, command: &str| claude_asks(&folder, mode, command).is_some();
+    assert!(ask("default", "cd in && besuch run r.mr 2>&1 | head -5"));
+    assert!(ask("acceptEdits", "besuch run in/r.mr"));
+    // Nobody may be there to answer.
+    assert!(!ask("bypassPermissions", "besuch run in/r.mr"));
+    for command in [
+        "ls",
+        "besuch run low.mr",
+        "besuch run missing.mr",
+        "besuch run $SCRIPT",
+        // Too dangerous for a single key press.
+        "besuch run critical.mr",
+    ] {
+        assert!(!ask("default", command), "{command}");
+    }
+    // A mistake in the settings must not block every command, which code 2 would do.
+    assert_eq!(folder.tool(&["hook", "other"]).0, 1);
 }

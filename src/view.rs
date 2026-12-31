@@ -8,8 +8,8 @@ use std::fmt::Write as _;
 use unicode_width::UnicodeWidthStr as _;
 
 use crate::clock::spoken;
-use crate::danger::{Danger, LEVELS, Level};
-use crate::permissions::{Kind, Rule};
+use crate::danger::{Danger, LEVELS, Level, rate};
+use crate::permissions::{Kind, Permissions, Rule};
 use crate::review::{Review, Row};
 use crate::runs::Cost;
 use crate::text::{clip, field, plain};
@@ -667,6 +667,41 @@ pub fn joined(lines: &[String]) -> String {
         .fold(String::new(), |text, line| text + line.trim_end() + "\n")
 }
 
+/// The facts for the question of an agent program, which cuts long text at the end. So the
+/// rating and the meaning of a yes come first, then the permissions with the worst on top.
+pub fn question(origin: &str, review: &Review, limit: Level) -> String {
+    let danger = review.danger();
+    let mut lines = vec![
+        format!("Besuch: {} wants more than agents may do.", field(origin)),
+        format!("Danger: {}. {}", danger.level.word(), danger.reason),
+        format!("Worst case: {}", danger.worst_case),
+        format!(
+            "Yes lets agents run it with this access until its code changes. Their limit is {}.",
+            limit.word()
+        ),
+    ];
+    let level = |row: &&Row| {
+        let alone = Permissions::new([row.declaration.rule.clone()]);
+        rate(&alone, &review.place).level
+    };
+    let mut rows: Vec<&Row> = review.rows.iter().filter(|row| row.on).collect();
+    rows.sort_by_key(|row| std::cmp::Reverse(level(row)));
+    for row in rows {
+        let mut line = format!("- {}", rule_words(&row.declaration.rule));
+        for place in places(&row.uses, false) {
+            let _ = write!(line, " ({place})");
+        }
+        if let Some(reason) = &row.declaration.reason {
+            let _ = write!(line, ". Author: “{}”", field(reason));
+        }
+        lines.push(line);
+    }
+    if let Some(time) = &review.time {
+        lines.push(time.clone());
+    }
+    joined(&lines)
+}
+
 /// `Run program "git"` or `Read files: any file`.
 fn rule_words(rule: &Rule) -> String {
     let action = rule.kind.action();
@@ -757,6 +792,24 @@ mod tests {
     use super::*;
     use crate::danger::Place;
     use crate::permissions::Declaration;
+
+    #[test]
+    fn a_question_starts_with_what_matters_most() {
+        let review = review(
+            "// allow: read args because it counts lines\n\
+             // allow: exec git\n\
+             // optional: env LANG\n",
+        );
+        let text = question("a.mr", &review, Level::Low);
+        let lines: Vec<_> = text.lines().collect();
+        assert_eq!(
+            lines[1],
+            "Danger: high. It can start git, which Besuch cannot limit."
+        );
+        assert!(lines[3].starts_with("Yes lets agents run it"), "{text}");
+        assert!(lines[4].starts_with("- Run program \"git\""), "{text}");
+        assert!(lines[5].contains("Author: “it counts lines”"), "{text}");
+    }
 
     fn screen(width: u16) -> Screen {
         Screen {

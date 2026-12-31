@@ -100,11 +100,46 @@ besuch run --accept low --block "exec git" report.mr README.md
 
 ### Coding agents
 
-*This part is on the `main` branch and comes with the next release.*
-
 Agents such as Claude Code and Codex can run scripts with Besuch, but they cannot approve them. An agent may run a script up to low danger. Above that, Besuch refuses, tells the agent why, and asks for you. `--accept` cannot raise the limit.
 
 To let an agent run a more dangerous script, run it once in your own terminal and answer the question. After that, the agent can run it with the same access until the code changes. This also holds for scripts on your computer, because an agent could edit them.
+
+**Claude Code** can ask you right in the session, whether a skill or Claude itself wants to run the script:
+
+```text
+Besuch: report.mr wants more than agents may do.
+Danger: high. It can start git, which Besuch cannot limit.
+Worst case: It could delete your files or send them to someone.
+Yes lets agents run it with this access until its code changes. Their limit is low.
+- Run program "git" (report.mr:15). Author: “it shows who changed each file last”
+- Read files: files named on the command line (report.mr:49). Author: “it counts lines in these files”
+```
+
+Add this to `~/.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "besuch hook claude-code",
+            "if": "Bash(besuch *)",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+If you also allow `Bash(besuch run *)` in the permissions there, scripts below your limit run without any question from Claude Code.
+
+Besuch refuses instead of asking when Claude Code runs in bypass mode, when the danger is critical, or when the command contains variables or other parts that the shell fills in. Then use your own terminal.
 
 To change the limit, write one line into `~/.config/besuch/settings.toml`:
 

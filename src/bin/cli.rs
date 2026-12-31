@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, IsTerminal as _, Write as _};
+use std::io::{self, IsTerminal as _, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -10,6 +10,7 @@ use besuch::agent::Agent;
 use besuch::approvals::{Approval, Approvals};
 use besuch::danger::{Level, Place};
 use besuch::fetch::{Location, Script};
+use besuch::hook::Request;
 use besuch::host::{FUEL, execute};
 use besuch::json::{Facts, describe};
 use besuch::output::width_of;
@@ -19,8 +20,10 @@ use besuch::plan::{Plan, Refusal, plan};
 use besuch::prompt::{Answer, ask};
 use besuch::review::{Optional, Review, Row};
 use besuch::runs::{History, Runs};
+use besuch::shell;
 use besuch::theme::Theme;
-use besuch::view::{Heading, Screen, joined};
+use besuch::tickets::Tickets;
+use besuch::view::{self, Heading, Screen, joined};
 use besuch::{NAME, text::plain};
 
 const HELP: [(&str, &[(&str, &str)]); 4] = [
@@ -38,6 +41,10 @@ const HELP: [(&str, &[(&str, &str)]); 4] = [
             (
                 "besuch build <script>",
                 "Make one executable with fixed access",
+            ),
+            (
+                "besuch hook claude-code",
+                "Let Claude Code ask you when a script needs more than agents may do",
             ),
         ],
     ),
@@ -63,6 +70,10 @@ const HELP: [(&str, &[(&str, &str)]); 4] = [
                 "Run without a question up to low, medium, high or critical danger (run)",
             ),
             ("-y, --yes", "Same as --accept medium (run)"),
+            (
+                "--ticket <id>",
+                "Use the one-time approval from the Claude Code question (run)",
+            ),
             ("--stats", "Say how much time and memory the run took (run)"),
             ("--json", "Print the facts for a program or an agent (show)"),
             ("-o <file>", "Where to write the app (build)"),
@@ -85,6 +96,9 @@ const HELP: [(&str, &[(&str, &str)]); 4] = [
 
 /// The static runner that `mise run dist` builds first. Empty in development builds.
 const RUNNER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/runner"));
+
+/// Claude Code sends the whole shell command, which can contain a file.
+const MAX_REQUEST: u64 = 1 << 24;
 
 /// Why the command stopped before a script ran.
 enum Failure {
@@ -153,6 +167,8 @@ struct Options {
     /// Run without a question up to this danger.
     accept: Option<Level>,
     review: bool,
+    /// A person's answer from another program.
+    ticket: Option<String>,
     stats: bool,
     json: bool,
     output: Option<PathBuf>,
@@ -165,6 +181,7 @@ fn dispatch(mut args: impl Iterator<Item = String>) -> Result<u8, Failure> {
         "run" => options(args, "run")?.map_or_else(|| Ok(help()), run),
         "show" => options(args, "show")?.map_or_else(|| Ok(help()), |options| show(&options)),
         "build" => options(args, "build")?.map_or_else(|| Ok(help()), |options| build(&options)),
+        "hook" => Ok(hook(args.next().as_deref())),
         "" | "-h" | "--help" | "help" => Ok(help()),
         "-V" | "--version" => {
             print(&[format!("{NAME} {}", env!("CARGO_PKG_VERSION"))]);
@@ -216,6 +233,9 @@ fn options(
                 )?);
             }
             "--review" if command == "run" => options.review = true,
+            "--ticket" if command == "run" => {
+                options.ticket = Some(args.next().ok_or("`--ticket` needs an id.")?);
+            }
             "--stats" if command == "run" => options.stats = true,
             "--json" if command == "show" => options.json = true,
             "-o" if command == "build" => {
@@ -295,7 +315,12 @@ fn run(options: Options) -> Result<u8, Failure> {
     let agent = Agent::here()?;
     let (script, plan) = prepare(&options)?;
     let approvals = Approvals::open()?;
-    let before = approvals.get(&script.id);
+    let ticket = match &options.ticket {
+        Some(ticket) => Tickets::open()?.take(ticket, &script.id),
+        None => None,
+    };
+    let by_ticket = ticket.is_some();
+    let before = ticket.or_else(|| approvals.get(&script.id));
     let mut review = review(&options, agent, &script, &plan, before.as_ref())?;
     let runs = Runs::open()?;
     let history = runs.get(&script.id);
@@ -308,6 +333,9 @@ fn run(options: Options) -> Result<u8, Failure> {
         && let Some(code) = decide(&options, agent, &script, &plan, &approvals, &mut review)
     {
         return Ok(code);
+    }
+    if by_ticket && !decide_now {
+        remember(&approvals, &script, &review.answer(&plan.hash));
     }
     let alarm = history.alarm();
     let finished = execute(
@@ -410,10 +438,66 @@ fn decide(
             }
         }
     }
-    if let Err(err) = approvals.save(&script.id, &review.answer(&plan.hash)) {
+    remember(approvals, script, &review.answer(&plan.hash));
+    None
+}
+
+fn remember(approvals: &Approvals, script: &Script, answer: &Approval) {
+    if let Err(err) = approvals.save(&script.id, answer) {
         say(&err_screen().note(&format!("Cannot remember your answer: {err}")));
     }
-    None
+}
+
+/// Let an agent program ask the person about a script above the limit for agents.
+///
+/// This only carries the question. `run` applies the limit, so staying silent is always safe.
+/// It never returns 2, which would block the agent's command, whatever it is.
+fn hook(program: Option<&str>) -> u8 {
+    if program != Some("claude-code") {
+        say(&err_screen()
+            .error("`hook` works with claude-code.\nThe README says how to set it up."));
+        return 1;
+    }
+    let mut text = String::new();
+    let read = io::stdin().take(MAX_REQUEST).read_to_string(&mut text);
+    if read.is_ok()
+        && let Some(answer) = question(&text)
+    {
+        print(&[answer]);
+    }
+    0
+}
+
+/// The question for a shell command, or `None` if there is nothing to ask.
+fn question(text: &str) -> Option<String> {
+    let request = Request::read(text)?;
+    let call = shell::find(&request.command)?;
+    let agent = Agent::here().ok()??;
+    std::env::set_current_dir(request.folder.join(&call.folder)).ok()?;
+    let options = options(call.args.into_iter(), "run").ok()??;
+    if options.review || options.ticket.is_some() {
+        return None;
+    }
+    let (script, plan) = prepare(&options).ok()?;
+    let before = Approvals::open().ok()?.get(&script.id);
+    let mut review = review(&options, Some(agent), &script, &plan, before.as_ref()).ok()?;
+    let level = review.danger().level;
+    // Critical access needs a typed word, and this question has only a yes.
+    if level <= agent.limit
+        || level == Level::Critical
+        || review.is_answered_by(before.as_ref(), Some(&plan.hash))
+    {
+        return None;
+    }
+    review.time = Runs::open().ok()?.get(&script.id).describe();
+    let ticket = Tickets::open()
+        .ok()?
+        .create(&script.id, &review.answer(&plan.hash))
+        .ok()?;
+    let (start, rest) = request.command.split_at_checked(call.end)?;
+    let command = format!("{start} --ticket {ticket}{rest}");
+    let reason = view::question(&script.origin, &review, agent.limit);
+    Some(request.ask(reason.trim_end(), command))
 }
 
 fn over_limit(agent: Agent) -> String {

@@ -2,6 +2,18 @@
 // both come from this list. Text may use `code` and [links](https://...).
 export default [
   {
+    version: "0.3.0",
+    date: "2026-12-31",
+    title: "A limit for coding agents",
+    new: [
+      "Coding agents such as Claude Code and Codex can run scripts only up to low danger. Above that, Besuch refuses until you approve the script yourself. `--accept` no longer lets an agent approve anything.",
+      "Claude Code can show you the danger and the permissions and ask you directly. The [README](https://github.com/morrow-lang/besuch#coding-agents) has the settings.",
+      "Change the limit with `agent-limit` in `~/.config/besuch/settings.toml`.",
+      "Your approval counts for an agent only until the code changes, also for scripts on your computer.",
+      "For an agent, optional access starts switched off, and `besuch build` follows the same limit.",
+    ],
+  },
+  {
     version: "0.2.0",
     date: "2026-12-31",
     title: "Questions, live screens and run times",

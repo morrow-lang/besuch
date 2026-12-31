@@ -1,6 +1,6 @@
 [package]
 name = "besuch"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.97"
 license = "MIT"
@@ -32,8 +32,9 @@ terminal_size = "0.4"
 unicode-width = "0.2"
 # Built apps contain it too, for the questions and live screens of the `ui` module.
 crossterm = { version = "0.29", default-features = false, features = ["bracketed-paste", "events", "use-dev-tty", "windows"] }
-# Only the command uses it; built apps do not contain it.
+# Only the command uses these; built apps do not contain them.
 terminal-colorsaurus = "1.0"
+serde_json = "1.0"
 
 [profile.release]
 opt-level = "z"

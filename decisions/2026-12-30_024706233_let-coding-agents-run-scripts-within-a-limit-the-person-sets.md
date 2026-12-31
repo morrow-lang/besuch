@@ -26,7 +26,6 @@ The limit is no sandbox. An agent with a shell can clear the variables, edit the
 
 ## Later
 
-- A hook for Claude Code that shows the permissions and the rating in Claude Code's own question. Saying yes there must also count for Besuch, or the run is refused afterwards.
 - `besuch mcp` with the tools `show` and `run`. It asks the person through the client and refuses if nobody can answer. An agent that has these tools and no shell cannot get around the limit.
 - A skill should name a script with its commit, so the code cannot change after the person approved it.
 
@@ -36,7 +35,7 @@ Checked in the documentation of Claude Code and Codex on 2026-12-30.
 
 - **Finding the script.** A hook can look at every shell command before it runs, so it can spot `besuch run` whether a skill or the agent wrote it. It sees the command as text. `sh -c`, a full path or a wrapper script hides it.
 - **Asking the person.** A Claude Code hook can answer "ask" and give a reason, which is where the permissions and the rating could appear. Codex ignores "ask" from such a hook and runs the command, so there the hook can only refuse.
-- **Without permission prompts.** Claude Code's bypass mode skips most prompts. A rule such as `"ask": ["Bash(besuch run *)"]` in its settings still prompts in that mode. The documentation does not list a hook's "ask" among the exceptions, so test it before relying on it.
+- **Without permission prompts.** Claude Code's bypass mode skips most prompts. A rule such as `"ask": ["Bash(besuch run *)"]` in its settings still prompts in that mode. The documentation does not list a hook's "ask" among the exceptions. The record about the one-time ticket has our tests.
 - **MCP.** Claude Code lets a server ask the person during a tool call. In a run without a person, nobody answers, and Besuch must refuse.
 
 `besuch show --json` already gives a hook or a server everything it needs to show. The author's reasons are in a field called `author_says`, because they are a stranger's text that an agent may otherwise take as an instruction.

@@ -75,6 +75,10 @@ impl Approvals {
         fs::rename(temporary, file)
     }
 
+    pub fn remove(&self, id: &str) -> io::Result<()> {
+        fs::remove_file(self.file(id))
+    }
+
     fn file(&self, id: &str) -> PathBuf {
         self.folder.join(morrow::sha256::sha256_hex(id.as_bytes()))
     }

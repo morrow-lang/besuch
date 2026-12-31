@@ -569,7 +569,8 @@ impl Screen {
                 State::Absent => (Role::Detail, "not installed"),
                 State::Missing => (Role::Caution, "not set up"),
                 State::Old => (Role::Caution, "set up by another version of Besuch"),
-                State::Ready => (Role::Ink, "asks you"),
+                State::Ready if program.asks() => (Role::Ink, "asks you"),
+                State::Ready => (Role::Ink, "sees what you approved in a terminal"),
             };
             if matches!(state, State::Missing | State::Old) {
                 open.push(' ');
@@ -590,8 +591,8 @@ impl Screen {
             lines.extend(self.note(&format!("Set up with: {} setup{open}", crate::NAME)));
         }
         lines.extend(self.note(
-            "The limit applies in other programs too. There you approve a script in your own \
-             terminal.",
+            "The limit applies in other programs too. There and in Antigravity, you approve a \
+             script in your own terminal.",
         ));
         lines
     }

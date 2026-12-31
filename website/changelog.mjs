@@ -2,6 +2,20 @@
 // both come from this list. Text may use `code` and [links](https://...).
 export default [
   {
+    version: "0.4.0",
+    date: "2026-12-31",
+    title: "Connect your coding agents",
+    new: [
+      "`besuch setup` connects Claude Code, Codex and pi, so they can ask you about a script above the limit for agents. You no longer paste settings.",
+      "`besuch setup antigravity` lets Antigravity use the scripts you approved in your own terminal.",
+      "The [README](https://github.com/morrow-lang/besuch#coding-agents) explains what `setup` changes for each program, and why Cursor is not on the list.",
+    ],
+    fixed: [
+      "A coding agent can no longer approve a script itself. Some agent programs run commands in a terminal of their own. Besuch 0.3.0 asked its question there, and the agent could answer it. Please update if you use Besuch with agents.",
+      "The check for Claude Code stays silent when Cursor runs it, because Cursor may answer the question for you.",
+    ],
+  },
+  {
     version: "0.3.0",
     date: "2026-12-31",
     title: "A limit for coding agents",

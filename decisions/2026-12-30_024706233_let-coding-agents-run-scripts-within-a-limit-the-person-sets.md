@@ -16,7 +16,7 @@ Coding agents follow skills, and a skill often says "run this script". The agent
 3. Nothing an agent does is stored as an answer.
 4. For an agent, a changed local script needs a new answer, and optional access starts switched off. The person who owns the script is not the one running it.
 5. `build` follows the same limit. A built app starts without a question, so building one would be a way around `run`.
-6. In a terminal, the question appears as usual, because a person can answer it there.
+6. ~~In a terminal, the question appears as usual, because a person can answer it there.~~ This was wrong. See the record "Never show an agent Besuch's own question" from 2026-12-31.
 
 Besuch recognizes an agent by the variables that agent programs set, listed in `src/agent.rs`. `CLAUDECODE` alone does not count, because editors also set it in the terminals people type in.
 

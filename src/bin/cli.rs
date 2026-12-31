@@ -46,7 +46,7 @@ const HELP: [(&str, &[(&str, &str)]); 4] = [
             ),
             (
                 "besuch setup [program...]",
-                "Let Claude Code, Codex or pi ask you about scripts above the limit for agents",
+                "Connect Claude Code, Codex, pi or Antigravity, so an agent can get your approval",
             ),
         ],
     ),
@@ -385,15 +385,13 @@ fn decide(
         Heading::Script(&script.origin)
     };
     let level = review.danger().level;
-    let accept = match agent {
-        // In a terminal the person can answer, so without `--accept` they are asked as usual.
-        Some(agent) if options.accept.is_some() || !terminal => Some(
+    let accept = agent.map_or(options.accept, |agent| {
+        Some(
             options
                 .accept
                 .map_or(agent.limit, |level| level.min(agent.limit)),
-        ),
-        _ => options.accept,
-    };
+        )
+    });
     let accepted = accept.is_some_and(|accept| level <= accept);
     // Switches that are off are worth showing, unless the person set them with --block.
     let offers = review
@@ -410,7 +408,12 @@ fn decide(
         }
     } else {
         let screen = err_screen();
-        match ask(screen.theme, heading, review) {
+        // Some agent programs run commands in a terminal, where the agent could answer.
+        let answer = match agent {
+            Some(_) => None,
+            None => ask(screen.theme, heading, review),
+        };
+        match answer {
             Some(Answer::Run) => {}
             Some(Answer::Cancel) => {
                 say(&[String::from("  Not run.")]);
@@ -541,7 +544,7 @@ fn setup(args: impl Iterator<Item = String>) -> Result<u8, Failure> {
             "--remove" => remove = true,
             word => programs.push(Program::parse(word).ok_or_else(|| {
                 format!(
-                    "Besuch cannot set up `{}`.\nUse claude-code, codex or pi.",
+                    "Besuch cannot set up `{}`.\nUse claude-code, codex, pi or antigravity.",
                     plain(word)
                 )
             })?),
@@ -550,7 +553,9 @@ fn setup(args: impl Iterator<Item = String>) -> Result<u8, Failure> {
     let screen = out_screen();
     if programs.is_empty() {
         if remove {
-            return Err("`--remove` needs a program.\nUse claude-code, codex or pi.".into());
+            return Err(
+                "`--remove` needs a program.\nUse claude-code, codex, pi or antigravity.".into(),
+            );
         }
         let mut states = Vec::new();
         for program in PROGRAMS {
@@ -573,6 +578,15 @@ fn setup(args: impl Iterator<Item = String>) -> Result<u8, Failure> {
             (State::Absent, _) => return Err(format!("{title} is not installed here.").into()),
             (State::Ready, false) => format!("{title} is already set up."),
             (State::Missing, true) => format!("{title} was not set up."),
+            (_, false) if !program.asks() => format!(
+                "{title} now sees which scripts you approved. It cannot ask you safely, so \
+                 approve them in your own terminal. Restart it.\nChanged {}",
+                program.add()?
+            ),
+            (_, true) if !program.asks() => format!(
+                "{title} no longer sees which scripts you approved.\nChanged {}",
+                program.remove()?
+            ),
             (_, false) => format!(
                 "{title} now asks you about scripts above the limit for agents. Restart it.\n\
                  Changed {}",

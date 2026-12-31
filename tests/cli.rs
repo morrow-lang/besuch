@@ -473,6 +473,52 @@ fn an_agent_cannot_raise_its_limit() {
 }
 
 #[test]
+fn an_agent_with_a_terminal_cannot_answer_for_the_person() {
+    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+    use std::io::IsTerminal as _;
+
+    let folder = Folder::new("agent-terminal");
+    folder.write("r.mr", &REPORT.replace("optional: exec", "allow: exec"));
+    for args in [&["run", "r.mr"][..], &["run", "--review", "r.mr"]] {
+        // Some agent programs run every command in a terminal of its own.
+        let ours = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+        grantpt(&ours).unwrap();
+        unlockpt(&ours).unwrap();
+        let name = ptsname(&ours, Vec::new()).unwrap();
+        let theirs = fs::File::options()
+            .read(true)
+            .write(true)
+            .open(name.to_str().unwrap())
+            .unwrap();
+        assert!(theirs.is_terminal());
+        let mut child = folder
+            .prepared(TOOL, args)
+            .env("AI_AGENT", "test")
+            .stdin(theirs.try_clone().unwrap())
+            .stdout(theirs.try_clone().unwrap())
+            .stderr(theirs)
+            .spawn()
+            .unwrap();
+        // A question would wait for this for ever.
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let code = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status.code();
+            }
+            if std::time::Instant::now() > end {
+                child.kill().unwrap();
+                child.wait().unwrap();
+                panic!("Besuch asked the agent");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert_eq!(code, Some(2), "{args:?}");
+        drop(ours);
+    }
+    assert!(!folder.0.join("data/besuch/approvals").exists());
+}
+
+#[test]
 fn the_person_sets_the_limit_for_agents() {
     let folder = Folder::new("agent-limit");
     folder.write("r.mr", REPORT);
@@ -697,7 +743,7 @@ fn an_answer_through_the_tool_server_counts_for_later_runs() {
 fn setup_changes_only_its_own_part() {
     let folder = Folder::new("setup");
     // The shell writes the programs, so that no other test holds them open when they start.
-    let programs = r#"mkdir bin && cd bin && touch claude pi && cat > codex <<'END' && chmod +x codex
+    let programs = r#"mkdir bin && cd bin && touch claude pi agy && cat > codex <<'END' && chmod +x codex
 #!/bin/sh
 echo "$@" >> "$HOME/codex.log"
 case "$2" in
@@ -735,27 +781,31 @@ END"#;
 
     let (code, out, _) = setup(&full, &[]);
     assert_eq!(code, 0);
-    assert!(out.contains("besuch setup claude-code codex pi"), "{out}");
-    let all = ["claude-code", "codex", "pi"];
+    assert!(
+        out.contains("besuch setup claude-code codex pi antigravity"),
+        "{out}"
+    );
+    let all = ["claude-code", "codex", "pi", "antigravity"];
     assert_eq!(setup(&full, &all).0, 0);
     assert!(link.is_symlink());
     let after = read("dotfiles/claude.json");
     assert!(after.starts_with("{\n  \"theme\": \"dark\",\n  \"model\": \"opus\",\n"));
     assert!(after.contains("besuch hook claude-code"));
+    let antigravity = ".gemini/antigravity-cli/settings.json";
+    let rule = format!("read_file({})", folder.0.join("data/besuch").display());
+    assert!(read(antigravity).contains(&rule));
     assert!(read("codex.log").contains("mcp add besuch -- besuch mcp"));
     assert!(read(".pi/agent/extensions/besuch.ts").contains("ctx.ui.select"));
 
     let (_, out, _) = setup(&full, &all);
-    assert_eq!(out.matches("already set up").count(), 3, "{out}");
+    assert_eq!(out.matches("already set up").count(), 4, "{out}");
     assert_eq!(read("dotfiles/claude.json"), after);
     assert!(!setup(&full, &[]).1.contains("Set up with"));
 
-    assert_eq!(
-        setup(&full, &["--remove", "claude-code", "codex", "pi"]).0,
-        0
-    );
+    assert_eq!(setup(&full, &[&["--remove"], &all[..]].concat()).0, 0);
     assert_eq!(read("dotfiles/claude.json"), before);
     assert!(!folder.0.join(".pi/agent/extensions/besuch.ts").exists());
+    assert_eq!(read(antigravity), "{}\n");
     assert!(!folder.0.join("added").exists());
 
     // Files that Besuch does not understand or did not write stay as they are.

@@ -1,7 +1,9 @@
 //! Connects agent programs to Besuch, so that they ask the person about a script.
 //!
-//! Only programs belong here that never answer such a question themselves. Cursor does with
-//! "Run Everything", and a hook cannot tell that it is on.
+//! A question belongs only into programs that never answer it themselves. Cursor does with "Run
+//! Everything" and Antigravity with `--dangerously-skip-permissions`, and a hook cannot tell.
+//! Antigravity also hides the person's answers from commands in its sandbox, so it gets a rule
+//! to read them.
 
 use std::env;
 use std::fs;
@@ -12,6 +14,8 @@ use std::process::{Command, Stdio};
 use serde_json::{Map, Value, json};
 
 use crate::NAME;
+use crate::agent::settings_file;
+use crate::approvals::data_folder;
 use crate::text::plain;
 
 const PI_EXTENSION: &str = include_str!("pi.ts");
@@ -24,9 +28,15 @@ pub enum Program {
     ClaudeCode,
     Codex,
     Pi,
+    Antigravity,
 }
 
-pub const PROGRAMS: [Program; 3] = [Program::ClaudeCode, Program::Codex, Program::Pi];
+pub const PROGRAMS: [Program; 4] = [
+    Program::ClaudeCode,
+    Program::Codex,
+    Program::Pi,
+    Program::Antigravity,
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -45,6 +55,7 @@ impl Program {
             Self::ClaudeCode => "claude-code",
             Self::Codex => "codex",
             Self::Pi => "pi",
+            Self::Antigravity => "antigravity",
         }
     }
 
@@ -53,7 +64,13 @@ impl Program {
             Self::ClaudeCode => "Claude Code",
             Self::Codex => "Codex",
             Self::Pi => "pi",
+            Self::Antigravity => "Antigravity",
         }
+    }
+
+    /// Whether the program shows Besuch's question. Otherwise it only sees earlier answers.
+    pub const fn asks(self) -> bool {
+        !matches!(self, Self::Antigravity)
     }
 
     pub fn parse(word: &str) -> Option<Self> {
@@ -68,6 +85,7 @@ impl Program {
             Self::ClaudeCode => "claude",
             Self::Codex => "codex",
             Self::Pi => "pi",
+            Self::Antigravity => "agy",
         }
     }
 
@@ -86,6 +104,7 @@ impl Program {
                 Some(text) if text.starts_with(PI_MARK) => return Ok(State::Old),
                 _ => false,
             },
+            Self::Antigravity => has_rules(&settings(&self.file()?)?, &rules()?),
         };
         Ok(if ready { State::Ready } else { State::Missing })
     }
@@ -110,6 +129,16 @@ impl Program {
                 own_extension(&file)?;
                 write(&file, PI_EXTENSION)?;
             }
+            Self::Antigravity => {
+                let mut settings = settings(&file)?;
+                add_rules(&mut settings, &rules()?).ok_or_else(|| {
+                    format!(
+                        "{} has permissions in a form Besuch does not know.",
+                        shown(&file)
+                    )
+                })?;
+                write(&file, &pretty(&settings))?;
+            }
         }
         Ok(shown(&file))
     }
@@ -132,6 +161,11 @@ impl Program {
                 own_extension(&file)?;
                 fs::remove_file(&file).map_err(|err| format!("{}: {err}", shown(&file)))?;
             }
+            Self::Antigravity => {
+                let mut settings = settings(&file)?;
+                remove_rules(&mut settings, &rules()?);
+                write(&file, &pretty(&settings))?;
+            }
         }
         Ok(shown(&file))
     }
@@ -142,6 +176,7 @@ impl Program {
             Self::ClaudeCode => ("CLAUDE_CONFIG_DIR", ".claude", "settings.json"),
             Self::Codex => ("CODEX_HOME", ".codex", "config.toml"),
             Self::Pi => ("PI_CODING_AGENT_DIR", ".pi/agent", "extensions/besuch.ts"),
+            Self::Antigravity => ("", ".gemini/antigravity-cli", "settings.json"),
         };
         env::var_os(variable)
             .filter(|path| !path.is_empty())
@@ -228,6 +263,61 @@ fn settings(path: &Path) -> Result<Value, String> {
 
 fn pretty(settings: &Value) -> String {
     format!("{settings:#}\n")
+}
+
+/// Antigravity's rules to read the person's answers and their limit, inside its sandbox too.
+fn rules() -> Result<[String; 2], String> {
+    let config = settings_file()?;
+    let config = config.parent().unwrap_or(&config);
+    Ok([data_folder()?.as_path(), config].map(|path| format!("read_file({})", path.display())))
+}
+
+fn has_rules(settings: &Value, rules: &[String]) -> bool {
+    let allowed = settings
+        .pointer("/permissions/allow")
+        .and_then(Value::as_array);
+    rules
+        .iter()
+        .all(|rule| allowed.is_some_and(|allowed| allowed.iter().any(|old| old == rule)))
+}
+
+/// `None` if the settings have another form than Antigravity documents.
+fn add_rules(settings: &mut Value, rules: &[String]) -> Option<()> {
+    let allowed = settings
+        .as_object_mut()?
+        .entry("permissions")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()?
+        .entry("allow")
+        .or_insert_with(|| json!([]))
+        .as_array_mut()?;
+    for rule in rules {
+        if !allowed.iter().any(|old| old == rule) {
+            allowed.push(json!(rule));
+        }
+    }
+    Some(())
+}
+
+/// Remove the rules, and the lists that are empty without them.
+fn remove_rules(settings: &mut Value, rules: &[String]) {
+    let Some(permissions) = settings
+        .get_mut("permissions")
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    if let Some(allowed) = permissions.get_mut("allow").and_then(Value::as_array_mut) {
+        allowed.retain(|old| !rules.iter().any(|rule| old == rule));
+        if allowed.is_empty() {
+            permissions.shift_remove("allow");
+        }
+    }
+    if permissions.is_empty()
+        && let Some(settings) = settings.as_object_mut()
+    {
+        settings.shift_remove("permissions");
+    }
 }
 
 fn is_ours(hook: &Value) -> bool {
@@ -325,6 +415,33 @@ mod tests {
             json!({"hooks": {"PreToolUse": {}}}),
         ] {
             assert_eq!(add_hook(&mut odd.clone()), None, "{odd}");
+        }
+    }
+
+    #[test]
+    fn the_rules_come_and_go_without_other_changes() {
+        let rules = [String::from("read_file(/a)"), String::from("read_file(/b)")];
+        for before in [
+            json!({}),
+            json!({"theme": "a", "permissions": {"allow": ["command(ls)"], "deny": ["x"]}}),
+            json!({"permissions": {"deny": ["x"]}, "zeta": 1}),
+        ] {
+            let mut settings = before.clone();
+            add_rules(&mut settings, &rules[..1]).unwrap();
+            assert!(!has_rules(&settings, &rules));
+            add_rules(&mut settings, &rules).unwrap();
+            add_rules(&mut settings, &rules).unwrap();
+            assert!(has_rules(&settings, &rules));
+            assert_eq!(settings.to_string().matches("read_file(/a)").count(), 1);
+            remove_rules(&mut settings, &rules);
+            assert_eq!(pretty(&settings), pretty(&before));
+        }
+        for odd in [
+            json!([]),
+            json!({"permissions": []}),
+            json!({"permissions": {"allow": 1}}),
+        ] {
+            assert_eq!(add_rules(&mut odd.clone(), &rules), None, "{odd}");
         }
     }
 }

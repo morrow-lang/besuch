@@ -1,6 +1,6 @@
 [package]
 name = "besuch"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 rust-version = "1.97"
 license = "MIT"
@@ -35,6 +35,9 @@ crossterm = { version = "0.29", default-features = false, features = ["bracketed
 # Only the command uses these; built apps do not contain them.
 terminal-colorsaurus = "1.0"
 serde_json = { version = "1.0", features = ["preserve_order"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1.1", features = ["pty"] }
 
 [profile.release]
 opt-level = "z"

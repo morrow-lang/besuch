@@ -152,7 +152,8 @@ impl<R: BufRead, W: Write> Server<R, W> {
         }
         if !self.ask(message.get("id"), &question)? {
             return Ok(said(
-                "The person did not say yes. Do not run this script or look for another way.",
+                "The person did not say yes here. Do not run this script or look for another way. \
+                 They can still approve it in their own terminal.",
                 true,
             ));
         }

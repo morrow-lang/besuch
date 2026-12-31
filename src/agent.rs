@@ -73,7 +73,7 @@ pub fn agent_limit() -> Result<Level, String> {
 }
 
 /// `settings.toml` in `$XDG_CONFIG_HOME/besuch`, or in `~/.config/besuch`.
-fn settings_file() -> Result<PathBuf, String> {
+pub fn settings_file() -> Result<PathBuf, String> {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())

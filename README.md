@@ -104,14 +104,12 @@ Agents such as Claude Code and Codex can run scripts with Besuch, but they canno
 
 To let an agent run a more dangerous script, run it once in your own terminal and answer the question. After that, the agent can run it with the same access until the code changes. This also holds for scripts on your computer, because an agent could edit them.
 
-Claude Code, Codex and pi can also ask you right in the session, whether a skill or the agent itself wants to run the script. Connect them once:
+Claude Code, Codex and pi can also ask you right in the session, whether a skill or the agent itself wants to run the script. Antigravity can use what you approved in your own terminal. Connect them once:
 
 ```sh
 besuch setup                        # what is installed, and what is connected
 besuch setup claude-code codex pi   # name the ones you use
 ```
-
-`setup` comes with the release after 0.3.0. For 0.3.0, [its README](https://github.com/morrow-lang/besuch/blob/v0.3.0/README.md#coding-agents) has the settings for Claude Code.
 
 Restart the agent program afterwards. `besuch setup --remove codex` disconnects it again. The question looks like this:
 
@@ -129,12 +127,13 @@ Yes lets agents run it with this access until its code changes. Their limit is l
 | Claude Code | Before the command runs | One hook in `~/.claude/settings.json` |
 | Codex | After Besuch refused, through a tool. You type `run` for high or critical danger. | One MCP server, added with `codex mcp add` |
 | pi | Before the command runs | The extension `~/.pi/agent/extensions/besuch.ts` |
+| Antigravity | It cannot ask safely. Approve the script in your own terminal. | Two rules in `~/.gemini/antigravity-cli/settings.json`, so its sandbox can read what you approved |
 
 If you also allow `Bash(besuch run *)` in the permissions of Claude Code, scripts below your limit run without any question from it.
 
 Besuch refuses instead of asking when nobody may be there to answer, such as in Claude Code's bypass mode. Claude Code and pi also cannot ask about critical danger, or about a command with variables or other parts that the shell fills in. Then use your own terminal.
 
-In Cursor, always use your own terminal. With "Run Everything", Cursor answers such questions itself, and Besuch cannot see that this is switched on. The limit applies there and in every other program that Besuch recognizes.
+In Cursor, always use your own terminal too. Cursor and Antigravity have a mode that answers such questions for you, and Besuch cannot see that it is switched on. The limit applies there and in every other program that Besuch recognizes.
 
 To change the limit, write one line into `~/.config/besuch/settings.toml`:
 
@@ -143,6 +142,8 @@ agent-limit = "medium"
 ```
 
 It takes the levels from the table above. `harmless` is the strictest. The limit does not affect you.
+
+Your own terminal means one that you opened, not one inside the agent program. Besuch never shows its question where an agent could answer it.
 
 Besuch recognizes an agent by variables that the agent's program sets, such as `AI_AGENT`. The limit is no cage: an agent that can run any command can clear those variables, change the settings file or skip Besuch altogether.
 

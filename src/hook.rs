@@ -21,8 +21,8 @@ impl Request {
     /// Read what Claude Code sends. `None` if there is nothing to ask about.
     ///
     /// Cursor runs the hooks of Claude Code too, but with "Run Everything" it approves the
-    /// question itself. In bypass mode the person has turned questions off, and the program around Claude Code
-    /// may answer them itself. A yes would then prove nothing.
+    /// question itself. In bypass mode the person has turned questions off, and the program
+    /// around Claude Code may answer them. A yes would then prove nothing.
     pub fn from_claude_code(text: &str) -> Option<Self> {
         let request: Value = serde_json::from_str(text).ok()?;
         let field = |name: &str| request.get(name)?.as_str();

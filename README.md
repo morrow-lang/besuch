@@ -104,7 +104,16 @@ Agents such as Claude Code and Codex can run scripts with Besuch, but they canno
 
 To let an agent run a more dangerous script, run it once in your own terminal and answer the question. After that, the agent can run it with the same access until the code changes. This also holds for scripts on your computer, because an agent could edit them.
 
-**Claude Code** can ask you right in the session, whether a skill or Claude itself wants to run the script:
+Claude Code, Codex and pi can also ask you right in the session, whether a skill or the agent itself wants to run the script. Connect them once:
+
+```sh
+besuch setup                        # what is installed, and what is connected
+besuch setup claude-code codex pi   # name the ones you use
+```
+
+`setup` comes with the release after 0.3.0. For 0.3.0, [its README](https://github.com/morrow-lang/besuch/blob/v0.3.0/README.md#coding-agents) has the settings for Claude Code.
+
+Restart the agent program afterwards. `besuch setup --remove codex` disconnects it again. The question looks like this:
 
 ```text
 Besuch: report.mr wants more than agents may do.
@@ -115,31 +124,17 @@ Yes lets agents run it with this access until its code changes. Their limit is l
 - Read files: files named on the command line (report.mr:49). Author: “it counts lines in these files”
 ```
 
-Add this to `~/.claude/settings.json`:
+| Program | How it asks | What `setup` changes |
+| --- | --- | --- |
+| Claude Code | Before the command runs | One hook in `~/.claude/settings.json` |
+| Codex | After Besuch refused, through a tool. You type `run` for high or critical danger. | One MCP server, added with `codex mcp add` |
+| pi | Before the command runs | The extension `~/.pi/agent/extensions/besuch.ts` |
 
-```json
-{
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "besuch hook claude-code",
-            "if": "Bash(besuch *)",
-            "timeout": 60
-          }
-        ]
-      }
-    ]
-  }
-}
-```
+If you also allow `Bash(besuch run *)` in the permissions of Claude Code, scripts below your limit run without any question from it.
 
-If you also allow `Bash(besuch run *)` in the permissions there, scripts below your limit run without any question from Claude Code.
+Besuch refuses instead of asking when nobody may be there to answer, such as in Claude Code's bypass mode. Claude Code and pi also cannot ask about critical danger, or about a command with variables or other parts that the shell fills in. Then use your own terminal.
 
-Besuch refuses instead of asking when Claude Code runs in bypass mode, when the danger is critical, or when the command contains variables or other parts that the shell fills in. Then use your own terminal.
+In Cursor, always use your own terminal. With "Run Everything", Cursor answers such questions itself, and Besuch cannot see that this is switched on. The limit applies there and in every other program that Besuch recognizes.
 
 To change the limit, write one line into `~/.config/besuch/settings.toml`:
 

@@ -48,15 +48,28 @@ impl Agent {
         let Some(marker) = MARKERS.into_iter().find(is_set) else {
             return Ok(None);
         };
-        let path = settings_file()?;
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => String::new(),
-            Err(err) => return Err(format!("Cannot read {}: {err}", shown(&path))),
-        };
-        let limit = limit(&text).map_err(|err| format!("{}: {err}", shown(&path)))?;
+        let limit = agent_limit()?;
         Ok(Some(Self { marker, limit }))
     }
+
+    /// An agent that will start Besuch later, for questions before that.
+    pub fn assumed() -> Result<Self, String> {
+        Ok(Self {
+            marker: MARKERS[0],
+            limit: agent_limit()?,
+        })
+    }
+}
+
+/// The highest danger agents may run without asking, from the person's settings.
+pub fn agent_limit() -> Result<Level, String> {
+    let path = settings_file()?;
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(err) => return Err(format!("Cannot read {}: {err}", shown(&path))),
+    };
+    limit(&text).map_err(|err| format!("{}: {err}", shown(&path)))
 }
 
 /// `settings.toml` in `$XDG_CONFIG_HOME/besuch`, or in `~/.config/besuch`.

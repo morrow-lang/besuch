@@ -13,6 +13,7 @@ use besuch::fetch::{Location, Script};
 use besuch::hook::Request;
 use besuch::host::{FUEL, execute};
 use besuch::json::{Facts, describe};
+use besuch::mcp::{Outcome, Question, serve};
 use besuch::output::width_of;
 use besuch::payload::Payload;
 use besuch::permissions::{Declaration, Kind, Permissions, Rule};
@@ -20,6 +21,7 @@ use besuch::plan::{Plan, Refusal, plan};
 use besuch::prompt::{Answer, ask};
 use besuch::review::{Optional, Review, Row};
 use besuch::runs::{History, Runs};
+use besuch::setup::{PROGRAMS, Program, State, on_path};
 use besuch::shell;
 use besuch::theme::Theme;
 use besuch::tickets::Tickets;
@@ -43,8 +45,8 @@ const HELP: [(&str, &[(&str, &str)]); 4] = [
                 "Make one executable with fixed access",
             ),
             (
-                "besuch hook claude-code",
-                "Let Claude Code ask you when a script needs more than agents may do",
+                "besuch setup [program...]",
+                "Let Claude Code, Codex or pi ask you about scripts above the limit for agents",
             ),
         ],
     ),
@@ -72,11 +74,12 @@ const HELP: [(&str, &[(&str, &str)]); 4] = [
             ("-y, --yes", "Same as --accept medium (run)"),
             (
                 "--ticket <id>",
-                "Use the one-time approval from the Claude Code question (run)",
+                "Use the one-time approval from an agent program's question (run)",
             ),
             ("--stats", "Say how much time and memory the run took (run)"),
             ("--json", "Print the facts for a program or an agent (show)"),
             ("-o <file>", "Where to write the app (build)"),
+            ("--remove", "Disconnect the programs again (setup)"),
             ("-h, --help", "Show help"),
             ("-V, --version", "Print the version"),
         ],
@@ -182,6 +185,8 @@ fn dispatch(mut args: impl Iterator<Item = String>) -> Result<u8, Failure> {
         "show" => options(args, "show")?.map_or_else(|| Ok(help()), |options| show(&options)),
         "build" => options(args, "build")?.map_or_else(|| Ok(help()), |options| build(&options)),
         "hook" => Ok(hook(args.next().as_deref())),
+        "mcp" => mcp(),
+        "setup" => setup(args),
         "" | "-h" | "--help" | "help" => Ok(help()),
         "-V" | "--version" => {
             print(&[format!("{NAME} {}", env!("CARGO_PKG_VERSION"))]);
@@ -425,7 +430,8 @@ fn decide(
                     |agent| {
                         format!(
                             "Not run. {}\n\
-                             Ask the person to run it in their own terminal, without --accept, \
+                             If you have the Besuch tool ask_person, call it now. Otherwise ask \
+                             the person to run this in their own terminal, without --accept, \
                              and to answer the question there. Then an agent can run it too, \
                              until its code changes.",
                             over_limit(agent)
@@ -453,15 +459,19 @@ fn remember(approvals: &Approvals, script: &Script, answer: &Approval) {
 /// This only carries the question. `run` applies the limit, so staying silent is always safe.
 /// It never returns 2, which would block the agent's command, whatever it is.
 fn hook(program: Option<&str>) -> u8 {
-    if program != Some("claude-code") {
-        say(&err_screen()
-            .error("`hook` works with claude-code.\nThe README says how to set it up."));
-        return 1;
-    }
+    let request = match program {
+        Some("claude-code") => Request::from_claude_code,
+        Some("pi") => Request::from_pi,
+        _ => {
+            say(&err_screen()
+                .error("`hook` is for agent programs.\n`besuch setup` connects them to Besuch."));
+            return 1;
+        }
+    };
     let mut text = String::new();
     let read = io::stdin().take(MAX_REQUEST).read_to_string(&mut text);
     if read.is_ok()
-        && let Some(answer) = question(&text)
+        && let Some(answer) = request(&text).and_then(question)
     {
         print(&[answer]);
     }
@@ -469,35 +479,144 @@ fn hook(program: Option<&str>) -> u8 {
 }
 
 /// The question for a shell command, or `None` if there is nothing to ask.
-fn question(text: &str) -> Option<String> {
-    let request = Request::read(text)?;
+fn question(request: Request) -> Option<String> {
     let call = shell::find(&request.command)?;
-    let agent = Agent::here().ok()??;
-    std::env::set_current_dir(request.folder.join(&call.folder)).ok()?;
-    let options = options(call.args.into_iter(), "run").ok()??;
-    if options.review || options.ticket.is_some() {
-        return None;
-    }
-    let (script, plan) = prepare(&options).ok()?;
-    let before = Approvals::open().ok()?.get(&script.id);
-    let mut review = review(&options, Some(agent), &script, &plan, before.as_ref()).ok()?;
-    let level = review.danger().level;
+    let pending = pending(&request.folder.join(&call.folder), call.args).ok()??;
     // Critical access needs a typed word, and this question has only a yes.
-    if level <= agent.limit
-        || level == Level::Critical
-        || review.is_answered_by(before.as_ref(), Some(&plan.hash))
-    {
+    if pending.answer.level == Level::Critical {
         return None;
     }
-    review.time = Runs::open().ok()?.get(&script.id).describe();
     let ticket = Tickets::open()
         .ok()?
-        .create(&script.id, &review.answer(&plan.hash))
+        .create(&pending.id, &pending.answer)
         .ok()?;
     let (start, rest) = request.command.split_at_checked(call.end)?;
     let command = format!("{start} --ticket {ticket}{rest}");
-    let reason = view::question(&script.origin, &review, agent.limit);
-    Some(request.ask(reason.trim_end(), command))
+    Some(request.ask(pending.text.trim_end(), command))
+}
+
+/// A run above the limit for agents that the person has not approved.
+struct Pending {
+    id: String,
+    /// What a yes means.
+    answer: Approval,
+    text: String,
+}
+
+/// Judge `besuch run` with `args` in `folder`, as an agent would start it. `None` if it would
+/// run without a question.
+fn pending(folder: &Path, args: Vec<String>) -> Result<Option<Pending>, Failure> {
+    let agent = Agent::assumed()?;
+    std::env::set_current_dir(folder)
+        .map_err(|err| format!("`{}`: {err}", plain(&folder.display().to_string())))?;
+    let Some(options) = options(args.into_iter(), "run")? else {
+        return Ok(None);
+    };
+    if options.review || options.ticket.is_some() {
+        return Err("`--review` and `--ticket` cannot be used here.".into());
+    }
+    let (script, plan) = prepare(&options)?;
+    let before = Approvals::open()?.get(&script.id);
+    let mut review = review(&options, Some(agent), &script, &plan, before.as_ref())?;
+    if review.danger().level <= agent.limit
+        || review.is_answered_by(before.as_ref(), Some(&plan.hash))
+    {
+        return Ok(None);
+    }
+    review.time = Runs::open()?.get(&script.id).describe();
+    Ok(Some(Pending {
+        text: view::question(&script.origin, &review, agent.limit),
+        answer: review.answer(&plan.hash),
+        id: script.id,
+    }))
+}
+
+/// Connect agent programs, or show which ones are connected.
+fn setup(args: impl Iterator<Item = String>) -> Result<u8, Failure> {
+    let mut programs = Vec::new();
+    let mut remove = false;
+    for arg in args {
+        match arg.as_str() {
+            "-h" | "--help" => return Ok(help()),
+            "--remove" => remove = true,
+            word => programs.push(Program::parse(word).ok_or_else(|| {
+                format!(
+                    "Besuch cannot set up `{}`.\nUse claude-code, codex or pi.",
+                    plain(word)
+                )
+            })?),
+        }
+    }
+    let screen = out_screen();
+    if programs.is_empty() {
+        if remove {
+            return Err("`--remove` needs a program.\nUse claude-code, codex or pi.".into());
+        }
+        let mut states = Vec::new();
+        for program in PROGRAMS {
+            states.push((program, program.state()?));
+        }
+        print(&screen.programs(&states));
+        return Ok(0);
+    }
+    if !remove && !on_path(NAME) {
+        return Err(format!(
+            "Agent programs would not find {NAME}.\nMove it into a folder on your PATH first."
+        )
+        .into());
+    }
+    let mut lines = Vec::new();
+    for program in programs {
+        let state = program.state()?;
+        let title = program.title();
+        lines.push(match (state, remove) {
+            (State::Absent, _) => return Err(format!("{title} is not installed here.").into()),
+            (State::Ready, false) => format!("{title} is already set up."),
+            (State::Missing, true) => format!("{title} was not set up."),
+            (_, false) => format!(
+                "{title} now asks you about scripts above the limit for agents. Restart it.\n\
+                 Changed {}",
+                program.add()?
+            ),
+            (_, true) => format!(
+                "{title} no longer asks you. Besuch still applies the limit.\nChanged {}",
+                program.remove()?
+            ),
+        });
+    }
+    for line in lines {
+        print(&screen.done(&line));
+    }
+    Ok(0)
+}
+
+/// Serve the tool that lets an agent ask the person.
+fn mcp() -> Result<u8, Failure> {
+    serve(io::stdin().lock(), io::stdout().lock(), |folder, args| {
+        let pending = pending(Path::new(folder), args).map_err(|failure| match failure {
+            Failure::Text(text) => text,
+            Failure::Refused { .. } => String::from(
+                "The script can do more than it lists, so it cannot run. `besuch show` says what \
+                 is missing.",
+            ),
+        })?;
+        Ok(pending.map_or_else(
+            || Outcome::Tell(String::from("Agents may run this. Use `besuch run`.")),
+            |pending| {
+                Outcome::Ask(Question {
+                    text: pending.text,
+                    needs_word: pending.answer.level >= Level::High,
+                    approve: Box::new(move || {
+                        Approvals::open()?
+                            .save(&pending.id, &pending.answer)
+                            .map_err(|err| format!("Cannot remember the answer: {err}"))
+                    }),
+                })
+            },
+        ))
+    })
+    .map_err(|err| format!("Cannot talk to the agent program: {err}"))?;
+    Ok(0)
 }
 
 fn over_limit(agent: Agent) -> String {

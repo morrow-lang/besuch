@@ -12,6 +12,7 @@ use crate::danger::{Danger, LEVELS, Level, rate};
 use crate::permissions::{Kind, Permissions, Rule};
 use crate::review::{Review, Row};
 use crate::runs::Cost;
+use crate::setup::{Program, State};
 use crate::text::{clip, field, plain};
 use crate::theme::{Role, Theme};
 
@@ -547,6 +548,52 @@ impl Screen {
     /// A failure and, after a line break in `message`, what to do next.
     pub fn error(self, message: &str) -> Vec<String> {
         self.message(Role::Danger, "Error", message)
+    }
+
+    pub fn done(self, message: &str) -> Vec<String> {
+        self.message(Role::Ink, "Done", message)
+    }
+
+    /// Which agent programs are connected, and how to connect the others.
+    pub fn programs(self, states: &[(Program, State)]) -> Vec<String> {
+        let mut lines = vec![
+            self.line()
+                .at(self.left())
+                .paint(Role::Ink, "Agent programs")
+                .end(),
+            String::new(),
+        ];
+        let mut open = String::new();
+        for &(program, state) in states {
+            let (role, text) = match state {
+                State::Absent => (Role::Detail, "not installed"),
+                State::Missing => (Role::Caution, "not set up"),
+                State::Old => (Role::Caution, "set up by another version of Besuch"),
+                State::Ready => (Role::Ink, "asks you"),
+            };
+            if matches!(state, State::Missing | State::Old) {
+                open.push(' ');
+                open.push_str(program.word());
+            }
+            let column = self.left().saturating_add(2);
+            lines.push(
+                self.line()
+                    .at(column)
+                    .put(program.title())
+                    .at(column.saturating_add(14))
+                    .paint(role, text)
+                    .end(),
+            );
+        }
+        lines.push(String::new());
+        if !open.is_empty() {
+            lines.extend(self.note(&format!("Set up with: {} setup{open}", crate::NAME)));
+        }
+        lines.extend(self.note(
+            "The limit applies in other programs too. There you approve a script in your own \
+             terminal.",
+        ));
+        lines
     }
 
     pub fn note(self, message: &str) -> Vec<String> {

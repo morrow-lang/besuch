@@ -1,6 +1,6 @@
 //! One-time approvals that wait for a person's answer in another program.
 //!
-//! The Claude Code check asks before the command runs, so it cannot know the answer. It puts a
+//! A check in Claude Code or pi asks before the command runs, so it cannot know the answer. It puts a
 //! ticket into the command it asks about. That command runs only after a yes, and the agent
 //! never sees it after a no.
 

@@ -527,6 +527,23 @@ fn an_agent_may_run_what_the_person_approved_until_it_changes() {
     assert_eq!(folder.agent(&["run", "r.mr"]).0, 2);
 }
 
+/// What the command prints when an agent program starts it and sends `input`.
+fn sent(folder: &Folder, args: &[&str], input: &str) -> String {
+    let mut child = folder
+        .prepared(TOOL, args)
+        .env("AI_AGENT", "test")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut pipe = child.stdin.take().unwrap();
+    pipe.write_all(input.as_bytes()).unwrap();
+    drop(pipe);
+    let (code, out, _) = text(&child.wait_with_output().unwrap());
+    assert_eq!(code, 0);
+    out
+}
+
 /// What Claude Code would run after a yes, with the text it shows, or `None` without a question.
 fn claude_asks(folder: &Folder, mode: &str, command: &str) -> Option<(String, String)> {
     let request = serde_json::json!({
@@ -536,18 +553,12 @@ fn claude_asks(folder: &Folder, mode: &str, command: &str) -> Option<(String, St
         "cwd": folder.0,
         "tool_input": {"command": command, "timeout": 5000},
     });
-    let mut hook = folder
-        .prepared(TOOL, &["hook", "claude-code"])
-        .env("AI_AGENT", "test")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut input = hook.stdin.take().unwrap();
-    input.write_all(request.to_string().as_bytes()).unwrap();
-    drop(input);
-    let (code, out, _) = text(&hook.wait_with_output().unwrap());
-    assert_eq!(code, 0);
+    let out = sent(folder, &["hook", "claude-code"], &request.to_string());
+    // Cursor runs these hooks too, and may answer the question without showing it.
+    let mut cursor = request;
+    cursor["cursor_version"] = "2026.12.29".into();
+    let silent = sent(folder, &["hook", "claude-code"], &cursor.to_string());
+    assert_eq!(silent, "");
     if out.is_empty() {
         return None;
     }
@@ -634,4 +645,130 @@ fn claude_code_asks_only_when_a_yes_helps() {
     }
     // A mistake in the settings must not block every command, which code 2 would do.
     assert_eq!(folder.tool(&["hook", "other"]).0, 1);
+}
+
+#[test]
+fn a_yes_in_pi_counts_once() {
+    let folder = Folder::new("pi");
+    folder.write("r.mr", &REPORT.replace("optional: exec", "allow: exec"));
+    let request = serde_json::json!({"command": "besuch run r.mr", "folder": folder.0});
+    let answer = sent(&folder, &["hook", "pi"], &request.to_string());
+    let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+    assert!(answer["text"].as_str().unwrap().contains("Danger: high"));
+    assert_eq!(folder.agent(&["run", "r.mr"]).0, 2);
+    assert_eq!(yes(&folder, answer["command"].as_str().unwrap()), 0);
+    assert_eq!(sent(&folder, &["hook", "pi"], &request.to_string()), "");
+    assert_eq!(sent(&folder, &["hook", "pi"], "{}"), "");
+}
+
+#[test]
+fn an_answer_through_the_tool_server_counts_for_later_runs() {
+    let folder = Folder::new("mcp");
+    let greedy = REPORT.replace("optional: exec", "allow: exec");
+    folder
+        .write("r.mr", &greedy)
+        .write("critical.mr", &greedy.replace("exec echo", "exec sh"));
+    let ask = |script: &str, answer: &str| {
+        let messages = [
+            serde_json::json!({"id": 0, "method": "initialize",
+                "params": {"capabilities": {"elicitation": {}}}}),
+            serde_json::json!({"id": 1, "method": "tools/call", "params": {"name": "ask_person",
+                "arguments": {"folder": folder.0, "args": [script]}}}),
+            serde_json::json!({"id": "besuch-1",
+                "result": {"action": "accept", "content": {"answer": answer}}}),
+        ];
+        let lines = messages.map(|message| format!("{message}\n")).concat();
+        sent(&folder, &["mcp"], &lines)
+    };
+    assert!(ask("r.mr", "yes").contains("did not say yes"));
+    assert_eq!(folder.agent(&["run", "r.mr"]).0, 2);
+    assert!(ask("r.mr", "run").contains("The person said yes"));
+    assert_eq!(folder.agent(&["run", "r.mr"]).0, 0);
+    assert!(ask("r.mr", "run").contains("Agents may run this"));
+    folder.write("r.mr", &format!("{greedy}// edited\n"));
+    assert_eq!(folder.agent(&["run", "r.mr"]).0, 2);
+
+    // Here the person types a word, so critical danger can be asked about too.
+    assert!(ask("critical.mr", "run").contains("Danger: critical"));
+    assert!(ask("missing.mr", "run").contains(r#""isError":true"#));
+}
+
+#[test]
+fn setup_changes_only_its_own_part() {
+    let folder = Folder::new("setup");
+    // The shell writes the programs, so that no other test holds them open when they start.
+    let programs = r#"mkdir bin && cd bin && touch claude pi && cat > codex <<'END' && chmod +x codex
+#!/bin/sh
+echo "$@" >> "$HOME/codex.log"
+case "$2" in
+    add) touch "$HOME/added" ;;
+    get) test -e "$HOME/added" ;;
+    remove) rm "$HOME/added" ;;
+esac
+END"#;
+    assert_eq!(text(&folder.command("/bin/sh", &["-c", programs])).0, 0);
+    let bin = folder.0.join("bin");
+    let tool = Path::new(TOOL).parent().unwrap();
+    let path = |parts: &[&Path]| std::env::join_paths(parts).unwrap();
+    let full = path(&[&bin, tool, Path::new("/usr/bin"), Path::new("/bin")]);
+    let setup = |path: &std::ffi::OsStr, args: &[&str]| {
+        let mut command = folder.prepared(TOOL, &[&["setup"], args].concat());
+        for variable in ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR"] {
+            command.env_remove(variable);
+        }
+        text(
+            &command
+                .env("HOME", &folder.0)
+                .env("PATH", path)
+                .output()
+                .unwrap(),
+        )
+    };
+    let read = |name: &str| fs::read_to_string(folder.0.join(name)).unwrap();
+
+    // The settings are a link into another folder, as dotfile managers make them.
+    let before = "{\n  \"theme\": \"dark\",\n  \"model\": \"opus\"\n}\n";
+    folder.write("dotfiles/claude.json", before);
+    fs::create_dir(folder.0.join(".claude")).unwrap();
+    let link = folder.0.join(".claude/settings.json");
+    std::os::unix::fs::symlink("../dotfiles/claude.json", &link).unwrap();
+
+    let (code, out, _) = setup(&full, &[]);
+    assert_eq!(code, 0);
+    assert!(out.contains("besuch setup claude-code codex pi"), "{out}");
+    let all = ["claude-code", "codex", "pi"];
+    assert_eq!(setup(&full, &all).0, 0);
+    assert!(link.is_symlink());
+    let after = read("dotfiles/claude.json");
+    assert!(after.starts_with("{\n  \"theme\": \"dark\",\n  \"model\": \"opus\",\n"));
+    assert!(after.contains("besuch hook claude-code"));
+    assert!(read("codex.log").contains("mcp add besuch -- besuch mcp"));
+    assert!(read(".pi/agent/extensions/besuch.ts").contains("ctx.ui.select"));
+
+    let (_, out, _) = setup(&full, &all);
+    assert_eq!(out.matches("already set up").count(), 3, "{out}");
+    assert_eq!(read("dotfiles/claude.json"), after);
+    assert!(!setup(&full, &[]).1.contains("Set up with"));
+
+    assert_eq!(
+        setup(&full, &["--remove", "claude-code", "codex", "pi"]).0,
+        0
+    );
+    assert_eq!(read("dotfiles/claude.json"), before);
+    assert!(!folder.0.join(".pi/agent/extensions/besuch.ts").exists());
+    assert!(!folder.0.join("added").exists());
+
+    // Files that Besuch does not understand or did not write stay as they are.
+    folder.write("dotfiles/claude.json", "{ // mine\n}");
+    assert_eq!(setup(&full, &["claude-code"]).0, 2);
+    assert_eq!(read("dotfiles/claude.json"), "{ // mine\n}");
+    folder.write(".pi/agent/extensions/besuch.ts", "// mine");
+    assert_eq!(setup(&full, &["pi"]).0, 2);
+    assert_eq!(setup(&full, &["--remove", "pi"]).0, 0);
+    assert_eq!(read(".pi/agent/extensions/besuch.ts"), "// mine");
+
+    assert_eq!(setup(&full, &["cursor"]).0, 2);
+    assert_eq!(setup(&full, &["--remove"]).0, 2);
+    assert_eq!(setup(&path(&[tool]), &["codex"]).0, 2, "not installed");
+    assert_eq!(setup(&path(&[&bin]), &["pi"]).0, 2, "besuch is not on PATH");
 }

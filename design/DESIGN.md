@@ -12,7 +12,7 @@ This was the proposal for the prompt that `src/view.rs` and `src/prompt.rs` now 
 - An update says that the script changed, without the earlier revision.
 - Several uses of one permission show the first location and a count.
 - The kit has more blocks than proposed, and a script can ask questions and draw live screens. The script hands over text, and Besuch does the drawing: it filters every frame, cuts it to the terminal and replaces the one before. A script still cannot move the cursor, use the alternate screen or draw over earlier output.
-- Claude Code shows its own question for an agent. It cuts long text at the end, so `question` in `src/view.rs` puts the rating and the meaning of a yes first and the worst permission on top. Critical access is never offered there, because it needs a typed word.
+- Claude Code, Codex and pi show their own question for an agent. Claude Code cuts long text at the end, so `question` in `src/view.rs` puts the rating and the meaning of a yes first and the worst permission on top. Critical access needs a typed word, so only Codex offers it. In pi, `No` is selected first.
 - A `Time` line below the worst case shows how long earlier runs took.
 
  The examples use fictional revisions, files and ratings. The host supplies the actual rating and enforces all existing authorization checks. The examples assume any separate prerequisite for running Git has been met. [Help](mockups/help.ans) shows the requested command surface. Generate the complete options list from the shipping parser, including any retained prototype flags.

@@ -34,7 +34,7 @@ unicode-width = "0.2"
 crossterm = { version = "0.29", default-features = false, features = ["bracketed-paste", "events", "use-dev-tty", "windows"] }
 # Only the command uses these; built apps do not contain them.
 terminal-colorsaurus = "1.0"
-serde_json = "1.0"
+serde_json = { version = "1.0", features = ["preserve_order"] }
 
 [profile.release]
 opt-level = "z"

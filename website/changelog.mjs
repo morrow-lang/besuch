@@ -2,6 +2,16 @@
 // both come from this list. Text may use `code` and [links](https://...).
 export default [
   {
+    version: "0.5.0",
+    date: "2027-01-01",
+    title: "Scripts for programs with a login",
+    new: [
+      "Scripts can now use programs such as `gh` that look for your login in the home folder. Add `// allow: env HOME` to the script. A program it starts gets `PATH` and the variables the script may read, and nothing else.",
+      "Besuch shows an `env` permission of a script that starts programs, even if its own code never reads the variable. Such a script may ask you once more.",
+      "`besuch.agent()` tells a script that a coding agent started it. Some agents run commands in a terminal of their own and can answer a script's question there. Use it to stop when only a person should decide.",
+    ],
+  },
+  {
     version: "0.4.0",
     date: "2026-12-31",
     title: "Connect your coding agents",

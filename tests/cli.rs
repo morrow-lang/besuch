@@ -202,6 +202,52 @@ fn env_and_exec_allow_only_the_named_ones() {
 }
 
 #[test]
+fn programs_get_only_the_variables_the_script_may_read() {
+    let folder = Folder::new("variables");
+    let script = |header: &str| {
+        format!(
+            "{header}// allow: exec printenv\nimport sys\n\
+             pub fn main(names: List<String>) -> Result<Unit, String> {{\n    \
+             for name in names {{\n        \
+             sys.println(name + \"=\" + sys.exec(\"printenv\", [name], \"\")?.stdout.trim())\n    }}\n    \
+             Ok(())\n}}\n"
+        )
+    };
+    folder
+        .write("none.mr", &script(""))
+        .write("one.mr", &script("// allow: env FIRST\n"))
+        .write("all.mr", &script("// allow: env *\n"));
+    let run = |options: &[&str]| {
+        let args = [
+            &["run", "--accept", "critical"],
+            options,
+            &["FIRST", "SECOND"],
+        ]
+        .concat();
+        let mut command = folder.prepared(TOOL, &args);
+        let output = command.env("FIRST", "1").env("SECOND", "2").output();
+        text(&output.unwrap())
+    };
+    assert_eq!(run(&["none.mr"]).1, "FIRST=\nSECOND=\n");
+    assert_eq!(run(&["one.mr"]).1, "FIRST=1\nSECOND=\n");
+    assert_eq!(run(&["all.mr"]).1, "FIRST=1\nSECOND=2\n");
+    let blocked = run(&["--block", "env FIRST", "one.mr"]);
+    assert_eq!(blocked.1, "FIRST=\nSECOND=\n", "{}", blocked.2);
+
+    // The script never reads the variable itself, but people still have to see it.
+    let (_, out, _) = folder.tool(&["show", "one.mr"]);
+    assert!(
+        out.contains("\"FIRST\"") && out.contains("one.mr:6"),
+        "{out}"
+    );
+
+    folder.tool(&["build", "-o", "app", "one.mr"]);
+    let mut app = folder.prepared(folder.0.join("app"), &["FIRST", "SECOND"]);
+    let output = app.env("FIRST", "1").env("SECOND", "2").output().unwrap();
+    assert_eq!(text(&output).1, "FIRST=1\nSECOND=\n");
+}
+
+#[test]
 fn built_apps_run_alone_with_fixed_permissions() {
     assert!(Path::new(RUNNER).is_file());
     let folder = Folder::new("build");

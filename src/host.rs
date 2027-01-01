@@ -4,6 +4,7 @@
 //! cannot probe what it is not allowed to see.
 
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::fs;
 use std::io::{self, BufRead as _, IsTerminal as _, Read, Write as _};
 use std::path::{Component, Path, PathBuf};
@@ -436,6 +437,22 @@ impl SysHost {
         self.decide(name, wanted, |grant| grant.covers_name(kind, wanted))
     }
 
+    /// What a program the script starts gets to see: the search path and the variables the
+    /// script may read itself. It could pass those on as arguments anyway.
+    fn variables(&self) -> Vec<(OsString, OsString)> {
+        let shared = |name: &OsString| {
+            name == "PATH"
+                || name.to_str().is_some_and(|name| {
+                    self.allowed
+                        .iter()
+                        .any(|grant| grant.covers_name(Kind::Env, name))
+                })
+        };
+        std::env::vars_os()
+            .filter(|(name, _)| shared(name))
+            .collect()
+    }
+
     /// The real location of `path`, if the script may use it.
     fn check_path(&self, name: &str, kind: Kind, path: &str) -> Result<PathBuf, Denied> {
         if path.is_empty() || path.contains('\0') {
@@ -614,7 +631,7 @@ impl SysHost {
                 self.check_name(name, Kind::Exec, cmd)?;
                 charge(ctx, input.len())?;
                 self.output.release();
-                Ok(exec(cmd, &child_args, input, ctx)?)
+                Ok(exec(cmd, &child_args, input, self.variables(), ctx)?)
             }
             SysFn::NowMs => {
                 self.check_kind(name, Kind::Clock)?;
@@ -961,17 +978,18 @@ fn remove(target: &Path) -> io::Result<()> {
     }
 }
 
-/// Run `cmd` without a shell. It gets none of the person's variables but the search path.
+/// Run `cmd` without a shell. `variables` is its whole environment.
 fn exec(
     cmd: &str,
     argv: &[String],
     input: &str,
+    variables: Vec<(OsString, OsString)>,
     ctx: &mut HostCtx<'_>,
 ) -> Result<HostValue, HostError> {
     let child = Command::new(cmd)
         .args(argv)
         .env_clear()
-        .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
+        .envs(variables)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

@@ -170,10 +170,17 @@ Use `optional` for parts the script can work without. If someone switches a part
 | Rule | Gives access to |
 | --- | --- |
 | `read <path>`, `write <path>` | A file, or everything in a folder. `args` means the files named on the command line. |
-| `env <NAME>` | One environment variable |
+| `env <NAME>` | One environment variable, also for the programs the script starts |
 | `exec <program>` | Starting one program |
 | `stdin` | Piped or typed input |
 | `clock` | The current time |
+
+A program that the script starts gets `PATH` and the variables the script may read, and nothing else. Many programs look for your login in the home folder, so they also need `env HOME`:
+
+```morrow
+// allow: env HOME because gh looks for your login there
+// allow: exec gh because it lists your pull requests
+```
 
 `*` in place of a path or name means all of them. Besuch works out what the code can reach, including helper functions and imported files, and refuses a script that can do more than it lists.
 

@@ -86,13 +86,24 @@ pub fn plan(
             return Err(format!("the script calls `{name}`, which Besuch does not provide").into());
         }
     }
-    let uses = find_uses(&program, &file_name(origin));
+    let mut uses = find_uses(&program, &file_name(origin));
     let mut missing = uses.clone();
     missing.retain(|kind, _| !declared.iter().any(|known| known.rule.kind == *kind));
     if !missing.is_empty() {
         return Err(Refusal::Undeclared(missing));
     }
     check_interface(&program)?;
+    // Programs get the variables the script may read, so starting one uses them too.
+    if declared.iter().any(|known| known.rule.kind == Kind::Env)
+        && let Some(starts) = uses.get(&Kind::Exec).cloned()
+    {
+        let places = uses.entry(Kind::Env).or_default();
+        for place in starts {
+            if !places.contains(&place) {
+                places.push(place);
+            }
+        }
+    }
     declared.retain(|declaration| uses.contains_key(&declaration.rule.kind));
     Ok(Plan {
         program,

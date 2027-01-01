@@ -1,4 +1,7 @@
 //! Functions only Besuch provides.
+//!
+//! A program started with `sys.exec` gets `PATH` and the variables the script may read. Add
+//! `// allow: env HOME` for programs that look for a login in the home folder.
 
 /// Whether the person running the script switched on `rule`, written as in the script's
 /// header, such as `exec git`. Use it to skip work that an optional permission would need.

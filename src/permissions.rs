@@ -16,15 +16,17 @@ pub enum Kind {
     Exec,
     Stdin,
     Clock,
+    Window,
 }
 
-pub const KINDS: [Kind; 6] = [
+pub const KINDS: [Kind; 7] = [
     Kind::Read,
     Kind::Write,
     Kind::Env,
     Kind::Exec,
     Kind::Stdin,
     Kind::Clock,
+    Kind::Window,
 ];
 
 impl Kind {
@@ -36,6 +38,7 @@ impl Kind {
             Self::Exec => "exec",
             Self::Stdin => "stdin",
             Self::Clock => "clock",
+            Self::Window => "window",
         }
     }
 
@@ -47,6 +50,7 @@ impl Kind {
             Self::Exec => "Run program",
             Self::Stdin => "Read your input",
             Self::Clock => "See current time",
+            Self::Window => "Open a window",
         }
     }
 
@@ -59,11 +63,12 @@ impl Kind {
             Self::Exec => "exec git",
             Self::Stdin => "stdin",
             Self::Clock => "clock",
+            Self::Window => "window",
         }
     }
 
     const fn takes_scope(self) -> bool {
-        !matches!(self, Self::Stdin | Self::Clock)
+        !matches!(self, Self::Stdin | Self::Clock | Self::Window)
     }
 }
 
@@ -89,7 +94,7 @@ impl Rule {
         let shown = crate::text::plain(text);
         let Some(kind) = KINDS.into_iter().find(|kind| kind.word() == word) else {
             return Err(format!(
-                "unknown permission `{shown}`: use read, write, env, exec, stdin or clock"
+                "unknown permission `{shown}`: use read, write, env, exec, stdin, clock or window"
             ));
         };
         if kind.takes_scope() == scope.is_empty() {

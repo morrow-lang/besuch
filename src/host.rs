@@ -24,12 +24,14 @@ use crate::permissions::{ANY, ARGS, Decision, Kind, Permissions, Rule};
 use crate::plan::main_args;
 use crate::runs::Cost;
 use crate::text::{fit, measure};
+use crate::window::{self, Window};
 
 /// Modules that Besuch provides, with their Morrow source.
-pub const MODULES: [(&str, &str); 3] = [
+pub const MODULES: [(&str, &str); 4] = [
     ("sys", include_str!("sys.mr")),
     ("ui", include_str!("ui.mr")),
     ("besuch", include_str!("besuch.mr")),
+    ("window", include_str!("window.mr")),
 ];
 
 /// Stops endless loops. A busy loop took about 3 seconds to reach this on a 2026 laptop.
@@ -89,9 +91,10 @@ pub enum SysFn {
     ChooseMany,
     Confirm,
     Ask,
+    Show,
 }
 
-const SYS_FNS: [(&str, SysFn, Option<Kind>); 32] = [
+const SYS_FNS: [(&str, SysFn, Option<Kind>); 33] = [
     ("sys.args", SysFn::Args, None),
     ("sys.print", SysFn::Print, None),
     ("sys.println", SysFn::Println, None),
@@ -124,6 +127,7 @@ const SYS_FNS: [(&str, SysFn, Option<Kind>); 32] = [
     ("ui.choose_many", SysFn::ChooseMany, Some(Kind::Stdin)),
     ("ui.confirm", SysFn::Confirm, Some(Kind::Stdin)),
     ("ui.ask", SysFn::Ask, Some(Kind::Stdin)),
+    ("window.show", SysFn::Show, Some(Kind::Window)),
 ];
 
 /// The function behind a name such as `sys.read_text`, and the permission it needs.
@@ -242,7 +246,7 @@ fn drive(
     let interactive = program
         .externs
         .iter()
-        .any(|ext| ext.qualified_name == "ui.key");
+        .any(|ext| matches!(ext.qualified_name.as_str(), "ui.key" | "window.show"));
     let limits = Limits {
         fuel: if interactive { u64::MAX } else { FUEL },
         memory_bytes: MEMORY,
@@ -381,6 +385,7 @@ struct SysHost {
     args: Vec<String>,
     exit_code: Option<i64>,
     output: Output,
+    window: Window,
 }
 
 impl SysHost {
@@ -413,6 +418,7 @@ impl SysHost {
             args,
             exit_code: None,
             output: Output::new(),
+            window: Window::default(),
         })
     }
 
@@ -644,8 +650,28 @@ impl SysHost {
                     .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok());
                 Ok(HostValue::Int(now.unwrap_or_default()))
             }
+            SysFn::Show => self.show(name, args, ctx),
             _ => self.input(func, name, args, ctx),
         }
+    }
+
+    /// Show a view in the script's window and wait for the person.
+    fn show(
+        &mut self,
+        name: &str,
+        args: &[HostValue],
+        ctx: &mut HostCtx<'_>,
+    ) -> Result<HostValue, Denied> {
+        self.check_kind(name, Kind::Window)?;
+        let view = args.first().and_then(window::board);
+        let view = view.ok_or_else(|| bad_args(name))?;
+        charge(ctx, view.len())?;
+        self.output.settle();
+        self.rested = true;
+        let event = self.clock.off(|| self.window.show(&view));
+        Ok(event
+            .map_err(HostError::new)?
+            .map_or_else(none_value, some_value))
     }
 
     /// The functions that wait for a person at the terminal.
@@ -744,7 +770,8 @@ fn blocked_value(func: SysFn, rule: &Rule) -> HostValue {
         | SysFn::Choose
         | SysFn::ChooseMany
         | SysFn::Confirm
-        | SysFn::Ask => none_value(),
+        | SysFn::Ask
+        | SysFn::Show => none_value(),
         SysFn::Key => some_value(HostValue::String(String::from(NOBODY))),
         SysFn::PathKind => variant("sys.PathKind", "Missing", Vec::new()),
         SysFn::NowMs => HostValue::Int(0),

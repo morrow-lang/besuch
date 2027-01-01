@@ -14,7 +14,6 @@ use std::process::{Command, Stdio};
 use serde_json::{Map, Value, json};
 
 use crate::NAME;
-use crate::agent::settings_file;
 use crate::approvals::data_folder;
 use crate::text::plain;
 
@@ -267,7 +266,7 @@ fn pretty(settings: &Value) -> String {
 
 /// Antigravity's rules to read the person's answers and their limit, inside its sandbox too.
 fn rules() -> Result<[String; 2], String> {
-    let config = settings_file()?;
+    let config = crate::settings::file()?;
     let config = config.parent().unwrap_or(&config);
     Ok([data_folder()?.as_path(), config].map(|path| format!("read_file({})", path.display())))
 }

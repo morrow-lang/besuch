@@ -124,7 +124,7 @@ pub fn out_of_reach(allowed: &Permissions, place: &Place) -> Option<String> {
 fn rate_rule(rule: &Rule, place: &Place) -> Danger {
     let scope = rule.scope.as_str();
     let (level, reason, worst_case) = match rule.kind {
-        Kind::Stdin | Kind::Clock => (
+        Kind::Stdin | Kind::Clock | Kind::Window => (
             Level::Harmless,
             String::new(),
             "Misleading text on your screen.",

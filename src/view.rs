@@ -5,11 +5,12 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+use serde_json::{Value, json};
 use unicode_width::UnicodeWidthStr as _;
 
 use crate::clock::spoken;
 use crate::danger::{Danger, LEVELS, Level, rate};
-use crate::permissions::{Kind, Permissions, Rule};
+use crate::permissions::{Declaration, Kind, Permissions, Rule};
 use crate::review::{Review, Row};
 use crate::runs::Cost;
 use crate::setup::{Program, State};
@@ -1132,6 +1133,85 @@ pub fn question(origin: &str, review: &Review, limit: Level) -> String {
     joined(&lines)
 }
 
+/// The question for the window, as JSON. The window only draws it.
+///
+/// `seen` comes back with every
+/// answer, so an answer to an older question does not count. `agent` has the arguments that a
+/// coding agent chose; a person knows what they typed themselves.
+pub fn window_question(
+    heading: Heading,
+    review: &Review,
+    agent: Option<&[String]>,
+    seen: u32,
+) -> Value {
+    const MOST: usize = 240;
+    let danger = review.danger();
+    let origin = field(heading.subject());
+    let name = origin.rsplit('/').next().unwrap_or(&origin);
+    let changed = matches!(heading, Heading::Update(_)).then(|| {
+        let new = review.rows.iter().filter(|row| row.new).count();
+        match new {
+            0 => String::from("Changed since you last allowed it. It asks for nothing new."),
+            new => format!(
+                "Changed since you last allowed it: {}.",
+                count(new, "new permission")
+            ),
+        }
+    });
+    let rows: Vec<Value> = review
+        .rows
+        .iter()
+        .map(|row| {
+            let Declaration {
+                rule,
+                optional,
+                reason,
+            } = &row.declaration;
+            json!({
+                "icon": icon(rule.kind),
+                "action": rule.kind.action(),
+                "scope": rule.describe(),
+                "places": places(&row.uses, false).join(", "),
+                "author": reason.as_ref().map(|reason| quote(&field(reason))),
+                "tone": tone(review.level_of(row)),
+                "optional": optional,
+                "new": row.new,
+                "on": row.on,
+            })
+        })
+        .collect();
+    json!({
+        "seen": seen,
+        "name": name.split('@').next().unwrap_or(name),
+        "origin": origin,
+        "changed": changed,
+        "agent": agent.map(|args| {
+            let all = field(&args.join(" "));
+            match clip(&all, MOST) {
+                part if part == all => all,
+                part => format!("{part}…"),
+            }
+        }),
+        "rows": rows,
+        "filled": LEVELS.iter().filter(|level| **level <= danger.level).count(),
+        "level": title(danger.level),
+        "tone": tone(danger.level),
+        "reason": danger.reason,
+        "worst": danger.worst_case,
+        "cannot": review.out_of_reach().map(|rest| format!("{rest}.")),
+        "time": review.time,
+        "word": needs_word(danger.level),
+    })
+}
+
+const fn tone(level: Level) -> &'static str {
+    match level_role(level) {
+        Role::Danger => "danger",
+        Role::Caution => "caution",
+        _ => "calm",
+    }
+}
+
 /// `Run program "git"` or `Read files: any file`.
 fn rule_words(rule: &Rule) -> String {
     let action = rule.kind.action();
@@ -1173,6 +1253,7 @@ const fn icon(kind: Kind) -> &'static str {
         Kind::Exec => "🚀",
         Kind::Stdin => "💬",
         Kind::Clock => "🕒",
+        Kind::Window => "🪟",
     }
 }
 
@@ -1186,7 +1267,11 @@ const fn level_role(level: Level) -> Role {
 
 /// What the author says. Only Besuch writes these quotes, so the text cannot close them.
 fn author(reason: &str) -> String {
-    format!("Author  “{}”", reason.replace(['“', '”'], "\""))
+    format!("Author  {}", quote(reason))
+}
+
+fn quote(reason: &str) -> String {
+    format!("“{}”", reason.replace(['“', '”'], "\""))
 }
 
 fn count(number: usize, noun: &str) -> String {

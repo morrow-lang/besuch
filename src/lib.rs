@@ -8,6 +8,7 @@ pub mod agent;
 pub mod approvals;
 pub mod clock;
 pub mod danger;
+pub mod dialog;
 pub mod fetch;
 pub mod hook;
 pub mod host;
@@ -22,12 +23,14 @@ pub mod plan;
 pub mod prompt;
 pub mod review;
 pub mod runs;
+pub mod settings;
 pub mod setup;
 pub mod shell;
 pub mod text;
 pub mod theme;
 pub mod tickets;
 pub mod view;
+pub mod window;
 
 /// Command name, also used for data folders.
 pub const NAME: &str = "besuch";

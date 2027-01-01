@@ -301,6 +301,19 @@ fn built_apps_run_alone_with_fixed_permissions() {
 }
 
 #[test]
+fn an_app_cannot_open_a_window_yet() {
+    let folder = Folder::new("window-app");
+    folder.write(
+        "w.mr",
+        "// allow: window\nimport window\npub fn main() {\n    \
+         let _ = window.show(window.Board(title: \"\", columns: []))\n}\n",
+    );
+    let (code, _, err) = folder.tool(&["build", "w.mr"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("opens a window yet"), "{err}");
+}
+
+#[test]
 fn exit_codes_and_results_reach_the_shell() {
     let folder = Folder::new("exit");
     for (body, code, out, err) in [
@@ -595,6 +608,105 @@ fn the_person_sets_the_limit_for_agents() {
     assert!(err.contains("settings.toml: line 1"), "{err}");
     // The setting is about agents only.
     assert_eq!(folder.run(&["r.mr"]).0, 0);
+}
+
+/// A stand-in for the window program beside a copy of Besuch. It keeps the question it got.
+#[cfg(unix)]
+fn with_window(folder: &Folder, answers: &str, settings: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let besuch = folder.0.join("bin/besuch");
+    folder.write(
+        "bin/besuch-window",
+        &format!(
+            "#!/bin/sh\nread -r question\nprintf '%s\\n' \"$1 $question\" > asked\n{answers}\n"
+        ),
+    );
+    let window = folder.0.join("bin/besuch-window");
+    fs::set_permissions(&window, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::copy(TOOL, &besuch).unwrap();
+    // A program that another test starts right now can hold these new files open for a moment,
+    // and Linux does not run a file that is open for writing.
+    for program in [&besuch, &window] {
+        while let Err(err) = folder.prepared(program, &["--version"]).output() {
+            assert_eq!(err.kind(), std::io::ErrorKind::ExecutableFileBusy, "{err}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+    let _ = fs::remove_file(folder.0.join("asked"));
+    folder.write("config/besuch/settings.toml", settings);
+    folder.write("r.mr", &REPORT.replace("optional: exec", "allow: exec"));
+    besuch
+}
+
+#[cfg(unix)]
+const SHOWN: &str = "echo '{\"event\":\"shown\"}'; ";
+#[cfg(unix)]
+const RUN: &str = "echo '{\"event\":\"run\",\"seen\":0}'; read -r next";
+
+/// The code of `run r.mr`, its messages and the question in the window, if there was one.
+#[cfg(unix)]
+fn windowed(folder: &Folder, besuch: &Path, agent: bool) -> (i32, String, Option<String>) {
+    let mut command = folder.prepared(besuch, &["run", "r.mr", "r.mr"]);
+    command.env_remove("SSH_CONNECTION");
+    if agent {
+        command.env("AI_AGENT", "test");
+    }
+    let (code, _, err) = text(&command.output().unwrap());
+    let asked = folder.0.join("asked");
+    let question = fs::read_to_string(&asked).ok();
+    let _ = fs::remove_file(asked);
+    (code, err, question)
+}
+
+#[test]
+#[cfg(unix)]
+fn a_window_asks_the_person_and_no_agent() {
+    for (name, answers, expected) in [
+        ("run", format!("{SHOWN}{RUN}"), 0),
+        ("closed", String::from(SHOWN), 1),
+        // Nobody saw a question, and there is no terminal to ask in.
+        ("no-screen", String::new(), 2),
+        ("unseen", String::from(RUN), 2),
+    ] {
+        let folder = Folder::new(&format!("window-{name}"));
+        let besuch = with_window(&folder, &answers, "ask = \"window\"\n");
+        let (code, err, question) = windowed(&folder, &besuch, true);
+        assert_eq!((code, question), (2, None), "{name}: {err}");
+        let (code, err, question) = windowed(&folder, &besuch, false);
+        assert_eq!(code, expected, "{name}: {err}");
+        let question = question.unwrap();
+        assert!(question.starts_with("ask {"), "{question}");
+        assert!(question.contains("\"agent\":null"), "{question}");
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn an_agent_gets_a_window_only_if_the_person_wants_that() {
+    let setting = "agent-ask = \"window\"\n";
+    let folder = Folder::new("agent-window-yes");
+    let besuch = with_window(&folder, &format!("{SHOWN}{RUN}"), setting);
+    let (code, err, question) = windowed(&folder, &besuch, true);
+    assert_eq!(code, 0, "{err}");
+    let question = question.unwrap();
+    assert!(question.contains("\"agent\":\"r.mr\""), "{question}");
+    // The answer counts until the code changes, as it does for every way to ask for an agent.
+    assert_eq!(windowed(&folder, &besuch, true).2, None);
+    folder.write(
+        "r.mr",
+        &(REPORT.replace("optional: exec", "allow: exec") + "\n// more\n"),
+    );
+    assert!(windowed(&folder, &besuch, true).2.is_some());
+
+    for (name, answers, expected) in [("no", SHOWN, 1), ("no-screen", RUN, 2)] {
+        let folder = Folder::new(&format!("agent-window-{name}"));
+        let besuch = with_window(&folder, answers, setting);
+        let (code, err, question) = windowed(&folder, &besuch, true);
+        assert_eq!(code, expected, "{name}: {err}");
+        assert!(question.is_some() && err.contains("Not run."), "{err}");
+        assert!(windowed(&folder, &besuch, true).2.is_some(), "{name}");
+    }
 }
 
 #[test]

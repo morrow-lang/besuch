@@ -1,0 +1,30 @@
+[package]
+name = "besuch-window"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT"
+publish = false
+description = "Draws the windows of Besuch"
+
+# Its own program, because a window needs unsafe code and the display libraries of the system.
+# Besuch itself stays one static file without either.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Young and by one author, so its version is exact. Nothing outside this folder knows about it.
+taut = { version = "=1.0.0", features = ["emoji"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+  "std", "NSButton", "NSControl", "NSResponder", "NSToolbar", "NSView", "NSWindow",
+] }
+
+[lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+unwrap_used = "deny"

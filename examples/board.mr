@@ -1,0 +1,104 @@
+// allow: window because it shows the board
+
+/// Sort invented emails on a board. Try the mouse, the arrow keys and the numbers 1 to 4.
+///
+///     besuch run examples/board.mr
+
+import window
+
+record Email {
+    who: String,
+    when: String,
+    title: String,
+    label: String,
+    body: String,
+}
+
+fn emails() -> List<Email> {
+    [
+    Email(
+        who: "Mara Lindqvist",
+        when: "31 Dec",
+        title: "Can you look at the floor plan before Monday?",
+        label: "home",
+        body: "Hi,\n\nthe architect moved the kitchen wall by 40 cm, so the table would fit after all. Could you check the new plan and tell me if you like it?\n\nWe have to answer by Monday, or we lose our slot in January.\n\nMara",
+    ),
+    Email(
+        who: "City Library",
+        when: "31 Dec",
+        title: "Two books are due on 4 January",
+        label: "home",
+        body: "These books are due on 4 January:\n\n  The Left Hand of Darkness\n  Salt, Fat, Acid, Heat\n\nYou can renew each of them twice in your account.",
+    ),
+    Email(
+        who: "Tomasz Wrona",
+        when: "30 Dec",
+        title: "Re: Offer for the garden shed",
+        label: "home",
+        body: "Thanks for the photos. I can do it for 1,850 including the old wood.\n\nI need to ask my supplier about the windows and will write again next week.\n\nTomasz",
+    ),
+    Email(
+        who: "Railway Tickets",
+        when: "30 Dec",
+        title: "Your booking for 9 January",
+        label: "travel",
+        body: "Your seats are booked.\n\nHamburg 08:36 to Copenhagen 13:20\nCoach 24, seats 61 and 62\n\nShow the ticket in the app on the train.",
+    ),
+    Email(
+        who: "Ines Okafor",
+        when: "29 Dec",
+        title: "Choir: who can bring a keyboard?",
+        label: "choir",
+        body: "Hello everyone,\n\nthe hall has no piano on the 12th. Does anyone own a keyboard with 88 keys and a car to bring it?\n\nIf not, we sing without one. That worked well in spring.\n\nInes",
+    ),
+    Email(
+        who: "Bike Workshop",
+        when: "28 Dec",
+        title: "Your bike is ready",
+        label: "home",
+        body: "The gears are set and the rear brake has new pads. That makes 46 in total.\n\nWe are open from Tuesday, 10 to 18.",
+    ),
+    ]
+}
+
+fn card(at: Int) -> window.Card {
+    let email = emails()[at]
+    window.Card(id: f"{at}", title: email.title, who: email.who, when: email.when, label: email.label)
+}
+
+fn detail(id: String) -> Option<window.Detail> {
+    let email = emails().get(id.parse_int()?)?
+    Some(
+        window.Detail(
+            card: id,
+            title: email.title,
+            facts: [
+                window.Fact(key: "From", value: email.who),
+                window.Fact(key: "Sent", value: email.when),
+            ],
+            body: email.body,
+        ),
+    )
+}
+
+pub fn main() {
+    let mut inbox: List<window.Card> = []
+    for at in 0..emails().len() { inbox.push(card(at)) }
+    let mut board = window.Board(
+        title: "Email triage",
+        note: "Invented emails",
+        columns: [
+            window.Column(name: "Inbox", hint: "Everything is sorted.", cards: inbox),
+            window.Column(name: "Reply", hint: "Emails that need an answer from you."),
+            window.Column(name: "Waiting", hint: "Emails where someone else is next."),
+            window.Column(name: "Done", hint: "Emails you can forget about."),
+        ],
+    )
+    while let Some(event) = window.show(board) {
+        board = match event {
+            window.Event::Moved(card, column, position) => window.place(board, card, column, position),
+            window.Event::Opened(card) => window.Board(..board, detail: detail(card)),
+            window.Event::Shut => window.Board(..board, detail: None),
+        }
+    }
+}

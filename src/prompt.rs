@@ -17,7 +17,8 @@ use crate::review::Review;
 use crate::theme::Theme;
 use crate::view::{Cursor, Heading, Screen, joined, needs_word};
 
-const WORD: &str = "run";
+/// What confirms critical danger.
+pub const WORD: &str = "run";
 const MAX_TYPED: usize = 16;
 const NARROWEST: u16 = 32;
 

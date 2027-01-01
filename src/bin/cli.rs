@@ -9,6 +9,7 @@ use std::process::ExitCode;
 use besuch::agent::Agent;
 use besuch::approvals::{Approval, Approvals};
 use besuch::danger::{Level, Place};
+use besuch::dialog;
 use besuch::fetch::{Location, Script};
 use besuch::hook::Request;
 use besuch::host::{FUEL, execute};
@@ -21,6 +22,7 @@ use besuch::plan::{Plan, Refusal, plan};
 use besuch::prompt::{Answer, ask};
 use besuch::review::{Optional, Review, Row};
 use besuch::runs::{History, Runs};
+use besuch::settings::{Ask, Settings};
 use besuch::setup::{PROGRAMS, Program, State, on_path};
 use besuch::shell;
 use besuch::theme::Theme;
@@ -379,11 +381,23 @@ fn decide(
     let changed = approvals
         .get(&script.id)
         .is_some_and(|before| before.hash != plan.hash);
-    let heading = if changed {
-        Heading::Update(&script.origin)
-    } else {
-        Heading::Script(&script.origin)
+    let heading = |name| {
+        if changed {
+            Heading::Update(name)
+        } else {
+            Heading::Script(name)
+        }
     };
+    // A window stands apart from the folder in which someone typed the name.
+    let home = review.place.home.as_ref().filter(|_| !script.remote);
+    let in_home = home.and_then(|home| Path::new(&script.id).strip_prefix(home).ok());
+    let address = match in_home {
+        Some(path) => format!("~/{}", path.display()),
+        None if script.remote => script.origin.clone(),
+        None => script.id.clone(),
+    };
+    let whole = heading(&address);
+    let heading = heading(&script.origin);
     let level = review.danger().level;
     let accept = agent.map_or(options.accept, |agent| {
         Some(
@@ -408,15 +422,21 @@ fn decide(
         }
     } else {
         let screen = err_screen();
-        // Some agent programs run commands in a terminal, where the agent could answer.
+        // Some agent programs run commands in a terminal, where the agent could answer. A window
+        // is out of its reach unless it controls the mouse, so the person has to want that.
         let answer = match agent {
+            Some(agent) if agent.window => dialog::ask(whole, review, Some(&options.rest)).ok(),
             Some(_) => None,
-            None => ask(screen.theme, heading, review),
+            None => ask_person(screen, heading, whole, review),
         };
         match answer {
             Some(Answer::Run) => {}
             Some(Answer::Cancel) => {
-                say(&[String::from("  Not run.")]);
+                say(&[String::from(if agent.is_some() {
+                    "  Not run. The person said no. Ask them before you try again."
+                } else {
+                    "  Not run."
+                })]);
                 return Some(1);
             }
             None => {
@@ -449,6 +469,41 @@ fn decide(
     }
     remember(approvals, script, &review.answer(&plan.hash));
     None
+}
+
+/// Ask in the window if the person wants that, and otherwise or if there is none in the terminal.
+fn ask_person(
+    screen: Screen,
+    heading: Heading,
+    whole: Heading,
+    review: &mut Review,
+) -> Option<Answer> {
+    let terminal = io::stderr().is_terminal();
+    let asked = match Settings::read() {
+        Ok(settings) if settings.ask == Ask::Terminal => None,
+        Ok(_) => {
+            if terminal {
+                say(&screen.note("Waiting for your answer in the window."));
+            }
+            Some(dialog::ask(whole, review, None))
+        }
+        Err(err) => Some(Err(err)),
+    };
+    match asked {
+        Some(Ok(answer)) => {
+            if terminal {
+                // The terminal keeps what was decided, as it does without a window.
+                let mut lines = vec![String::new()];
+                lines.extend(screen.review(heading, review, None));
+                lines.push(String::new());
+                say(&lines);
+            }
+            return Some(answer);
+        }
+        Some(Err(err)) => say(&screen.note(&format!("{err}.\nAsking here instead."))),
+        None => {}
+    }
+    ask(screen.theme, heading, review)
 }
 
 fn remember(approvals: &Approvals, script: &Script, answer: &Approval) {
@@ -753,6 +808,11 @@ fn build(options: &Options) -> Result<u8, Failure> {
     }
     let agent = Agent::here()?;
     let (script, plan) = prepare(options)?;
+    if plan.uses.contains_key(&Kind::Window) {
+        return Err("Cannot build an app that opens a window yet.\n\
+                    Use `besuch run` for this script."
+            .into());
+    }
     let review = review(options, agent, &script, &plan, None)?;
     // A built app starts without a question, so building one must not be a way around `run`.
     if let Some(agent) = agent

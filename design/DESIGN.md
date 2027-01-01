@@ -23,7 +23,9 @@ This was the proposal for the prompt that `src/view.rs` and `src/prompt.rs` now 
 - Pipes, `NO_COLOR`, `TERM=dumb`, the Linux console and `BESUCH_PLAIN` get words only.
 - A prompt taller than the terminal gets one line per permission, then fewer empty lines, and at last shows only some permissions with a line that says so. The plain transcript is for the terminals where even that does not fit. It still asks for `run` at high danger.
 
- The examples use fictional revisions, files and ratings. The host supplies the actual rating and enforces all existing authorization checks. The examples assume any separate prerequisite for running Git has been met. [Help](mockups/help.ans) shows the requested command surface. Generate the complete options list from the shipping parser, including any retained prototype flags.
+- With `ask = "window"` in the settings, the same question appears in a window. `src/dialog.rs` keeps the switches, the rating and the rules, and the window only draws and reports clicks. The rating and both answers stay in view while long lists scroll. Enter is a no until the person moves, no single key is a yes, and the first half second ignores everything, because a window can appear while someone types elsewhere. With `agent-ask = "window"`, it also appears for an agent and says so, with the arguments the agent chose.
+
+The examples use fictional revisions, files and ratings. The host supplies the actual rating and enforces all existing authorization checks. The examples assume any separate prerequisite for running Git has been met. [Help](mockups/help.ans) shows the requested command surface. Generate the complete options list from the shipping parser, including any retained prototype flags.
 
 ## What informed the design
 

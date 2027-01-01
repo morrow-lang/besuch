@@ -10,6 +10,9 @@ repository = "https://github.com/morrow-lang/besuch"
 homepage = "https://besuch.nheer.io"
 default-run = "besuch"
 
+[workspace]
+members = ["window"]
+
 [[bin]]
 name = "besuch"
 path = "src/bin/cli.rs"

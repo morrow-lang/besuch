@@ -1,0 +1,91 @@
+//! Windows for scripts: say what to show, and Besuch draws it and tells you what the person did.
+//!
+//! A script only supplies text. It cannot draw by itself, load pages or run code in the window.
+
+/// A card on a board. `id` names it in events, so every card needs its own.
+pub record Card {
+    id: String,
+    title: String,
+    who: String = "",
+    when: String = "",
+    label: String = "",
+}
+
+/// A column of a board. `hint` says what belongs here and shows while the column is empty.
+pub record Column {
+    name: String,
+    hint: String = "",
+    cards: List<Card> = [],
+}
+
+/// A line above the text of an opened card.
+pub record Fact {
+    key: String,
+    value: String,
+}
+
+/// What an opened card shows at the side.
+pub record Detail {
+    card: String,
+    title: String,
+    body: String,
+    facts: List<Fact> = [],
+}
+
+/// Columns of cards that a person sorts with the mouse or the keyboard.
+pub record Board {
+    title: String,
+    columns: List<Column>,
+    note: String = "",
+    detail: Option<Detail> = None,
+}
+
+/// What the person did.
+pub enum Event {
+    /// A card went to a column: card, column and position in it.
+    Moved(String, String, Int),
+    /// A card was opened, so the board should get its `detail`.
+    Opened(String),
+    /// The opened card was closed.
+    Shut,
+}
+
+/// Show `board` and wait for the person to do something. `None` once they close the window
+/// (needs `window`).
+pub extern fn show(board: Board) -> Option<Event>
+
+/// `board` with `card` at `position` of `column`.
+pub fn place(board: Board, card: String, column: String, position: Int) -> Board {
+    let moved = board.columns.flat_map(|lane| lane.cards).filter(|item| item.id == card)
+    let columns = board.columns.map(
+        |lane| {
+            let rest = lane.cards.filter(|item| item.id != card)
+            let at = position.max(0).min(rest.len())
+            let cards = if lane.name == column {
+                rest.slice(0, at).concat(moved).concat(rest.slice(at, rest.len()))
+            } else {
+                rest
+            }
+            Column(..lane, cards: cards)
+        },
+    )
+    Board(..board, columns: columns)
+}
+
+fn plain(id: String) -> Card { Card(id: id, title: id) }
+
+fn ids(board: Board) -> List<String> {
+    board.columns.map(|lane| lane.name + ":" + lane.cards.map(|card| card.id).join(""))
+}
+
+test "place moves a card to another column or within one" {
+    let columns = [
+        Column(name: "x", cards: ["a", "b", "c"].map(|id| plain(id))),
+        Column(name: "y", cards: [plain("d")]),
+    ]
+    let board = Board(title: "", columns: columns)
+    assert_eq(ids(place(board, "b", "y", 0)), ["x:ac", "y:bd"])
+    assert_eq(ids(place(board, "b", "y", 9)), ["x:ac", "y:db"])
+    assert_eq(ids(place(board, "a", "x", 2)), ["x:bca", "y:d"])
+    assert_eq(ids(place(board, "nobody", "y", 0)), ["x:abc", "y:d"])
+}

@@ -34,8 +34,8 @@ fn escape(text: &str, keep: impl Fn(char) -> bool) -> String {
     out
 }
 
-/// Prepare script output for a terminal: keep bold and text colors, and remove every other
-/// control. Those could move the cursor over earlier output or set the clipboard.
+/// Prepare script output for a terminal: keep bold, text colors and the swap of text and
+/// background, and remove every other control. Those could move the cursor over earlier output or set the clipboard.
 ///
 /// Basic red, yellow, blue, cyan and grey become the theme's colors, so scripts look right
 /// on dark and light backgrounds.
@@ -176,7 +176,9 @@ fn push_style(out: &mut String, params: &str, theme: Theme) {
     let mut kept: Vec<String> = Vec::new();
     while let Some(code) = codes.next() {
         match code {
-            0 | 1 | 22 | 39 | 30 | 32 | 35 | 37 | 92 | 95 | 97 => kept.push(code.to_string()),
+            0 | 1 | 7 | 22 | 27 | 39 | 30 | 32 | 35 | 37 | 92 | 95 | 97 => {
+                kept.push(code.to_string());
+            }
             31 | 91 => kept.push(theme.color(Role::Danger)),
             33 | 93 => kept.push(theme.color(Role::Caution)),
             34 | 36 | 94 | 96 => kept.push(theme.color(Role::Action)),
@@ -226,6 +228,7 @@ mod tests {
             ("\u{1b}[1;32mok\u{1b}[0m\n", "\u{1b}[1;32mok\u{1b}[0m\n"),
             ("\u{1b}[31mred\u{1b}[m", "\u{1b}[38;5;210mred\u{1b}[0m"),
             ("\u{1b}[38;2;1;2;3;44mx", "\u{1b}[38;2;1;2;3mx"),
+            ("\u{1b}[1;7;32m ok \u{1b}[0m", "\u{1b}[1;7;32m ok \u{1b}[0m"),
             ("\u{1b}[8;41mhidden", "hidden"),
             ("a\u{1b}]52;c;cm0=\u{7}b", "a]52;c;cm0=b"),
             ("a\u{1b}[2Ab\rc", "a[2Abc"),

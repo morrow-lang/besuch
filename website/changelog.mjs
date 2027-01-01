@@ -8,7 +8,8 @@ export default [
     new: [
       "Besuch now also says what a script can’t do, such as go online, run programs or change files. The line is missing when a script starts other programs, because Besuch cannot limit those.",
       "Choose Run or Don’t run with the arrow keys. Besuch starts on Don’t run. Only critical danger still asks you to type `run`.",
-      "The color of each permission shows how dangerous it is on its own. Permissions that are off are gray.",
+      "Icons, colors and labels show at a glance what a script wants. Each permission has the color of its own danger. Pipes and `NO_COLOR` still get plain text.",
+      "`ui.badge` gives your own scripts the same colored labels.",
     ],
     fixed: [
       "In a low terminal, Besuch showed the question as plain text that was hard to read. It now uses one line per permission instead.",

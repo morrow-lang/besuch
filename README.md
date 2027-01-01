@@ -196,7 +196,7 @@ The `ui` module has the parts of a good command line tool. They fit the terminal
 | --- | --- |
 | Text blocks | `heading` `paragraph` `bullets` `facts` `table` `tree` `steps` `chart` `sparkline` `bar` `changes` `notice` `overview` |
 | Layout | `panel` `beside` `measure` `fit` |
-| Text styles | `strong` `quiet` `accent` `paint` |
+| Text styles | `strong` `quiet` `accent` `paint` `badge` |
 | Questions | `choose` `choose_many` `confirm` `ask` |
 | Live screens | `draw` `key` `menu` `tabs` `keys` `status` |
 

@@ -59,13 +59,16 @@ function record(name, title, files) {
     ([, how, rule, reason]) => ({ rule, reason, optional: how === "optional" }),
   );
   const shown = besuch(["show", file]);
+  // Icons appear only together with colors. Each row starts with its switch and its icon.
+  const styled = besuch(["show", file], { CLICOLOR_FORCE: "1" }).replace(/\x1b\[[\d;]*m/g, "");
+  const icons = [...styled.matchAll(/^ {4}[●○] \S+ +(\p{Emoji_Presentation}) /gmu)].map(([, icon]) => icon);
   const rows = [...shown.matchAll(/^ {4}(?:on |off) {3}(.+?)(?: {2,}(.*?))? {2,}(\S+\.mr:\d+)$/gm)].map(
     ([, action, scope = "", place], i) => {
       if (/^optional$/.test(scope)) scope = "";
-      return { ...rules[i], action, scope: scope.replace(/ {2}optional$/, ""), place };
+      return { ...rules[i], icon: icons[i], action, scope: scope.replace(/ {2}optional$/, ""), place };
     },
   );
-  if (rows.length !== rules.length) throw Error(`${file}: cannot read the permissions\n${shown}`);
+  if (rows.length !== rules.length || icons.length !== rules.length) throw Error(`${file}: cannot read the permissions\n${shown}`);
   const states = {};
   for (let bits = 0; bits < 2 ** rows.length; bits++) {
     const on = rows.map((_, i) => Boolean(bits & (1 << i)));

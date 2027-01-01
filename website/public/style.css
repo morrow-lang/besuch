@@ -92,13 +92,19 @@ nav a:hover, nav a[aria-current] { text-decoration: underline; text-decoration-c
 .action { color: var(--teal); font-weight: 700; }
 .caution { color: var(--amber); font-weight: 700; }
 .danger { color: var(--coral); font-weight: 700; }
-.row { display: grid; grid-template-columns: 2ch 5ch 15ch minmax(0, 1fr) auto; column-gap: 1ch; margin-bottom: 4px; cursor: pointer; }
-.row .why { grid-column: 3 / -1; }
+.icon { display: inline-block; width: 2ch; margin-right: 1ch; font-size: 13px; line-height: 1; text-align: center; white-space: nowrap; }
+.badge { padding: 1px 1ch; border-radius: 4px; white-space: nowrap; }
+.badge.action { background: var(--teal); color: var(--night); }
+.badge.caution { background: var(--amber); color: var(--night); }
+.badge.danger { background: var(--coral); color: var(--night); }
+.badge.detail { background: var(--soft); color: var(--night); font-weight: 700; }
+.row { display: grid; grid-template-columns: 2ch 6ch 18ch minmax(0, 1fr) auto; column-gap: 1ch; margin-bottom: 4px; cursor: pointer; }
+.row .why { grid-column: 3 / -1; padding-left: 3ch; }
 .row.answer { grid-template-columns: 2ch auto; justify-content: start; }
 .row .cur { visibility: hidden; }
 .row.at .cur { visibility: visible; }
 .screen:not(:focus) .row.at .cur { opacity: .75; }
-.verdict { display: grid; grid-template-columns: 6ch 12ch minmax(0, 1fr); column-gap: 1ch; margin-block: 20px; }
+.verdict { display: grid; grid-template-columns: 6ch 15ch minmax(0, 1fr); column-gap: 1ch; margin-block: 20px; }
 .verdict .w { grid-column: 2; }
 .keys { display: flex; flex-wrap: wrap; gap: 0 3ch; margin-top: 18px; }
 .out { white-space: pre; overflow-x: auto; margin: 18px 0 0; }
@@ -183,10 +189,10 @@ footer.band { display: grid; gap: 18px; padding-block: 48px; }
   .tabs button { padding: 0 12px; font-size: 14.5px; }
   .ways { grid-template-columns: minmax(0, 1fr); }
   .screen { font-size: 13.5px; }
-  .row { grid-template-columns: 1.5ch 4ch minmax(0, 1fr); }
+  .row { grid-template-columns: 1.5ch 6ch minmax(0, 1fr); }
   .row > * { grid-column: 3; }
   .row .cur { grid-column: 1; } .row .on { grid-column: 2; } .row .cur, .row .on, .row .what { grid-row: 1; }
-  .row .why { grid-column: 3; }
+  .row .why { grid-column: 3; padding-left: 0; }
   .verdict { grid-template-columns: 6ch minmax(0, 1fr); }
   .verdict > :nth-child(3), .verdict > .w, .verdict > :nth-child(5), .verdict > :nth-child(7) { grid-column: 1 / -1; }
   .log article { grid-template-columns: minmax(0, 1fr); }

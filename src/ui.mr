@@ -150,6 +150,17 @@ pub fn paint(tone: Tone, text: String) -> String {
     }
 }
 
+/// A short label on a background in the color of `tone`, such as `New` or `Failed`.
+pub fn badge(tone: Tone, label: String) -> String {
+    let text = " " + label + " "
+    match tone {
+        Tone::Info => style("1;7;36", text),
+        Tone::Success => style("1;7;32", text),
+        Tone::Note => style("1;7;33", text),
+        Tone::Error => style("1;7;31", text),
+    }
+}
+
 fn longest(items: List<String>) -> Int {
     let mut most = 0
     for item in items {
@@ -520,6 +531,10 @@ test "narrow terminals get labelled values" {
     mock measure = |text| text.char_len()
     let out = table([Column(title: "File"), Column(title: "Lines")], [["a.md", "84"]])
     assert(out.contains("File") && out.contains("\n"))
+}
+
+test "a badge has room around its label" {
+    assert(badge(Tone::Error, "Failed").contains(" Failed "))
 }
 
 test "bars stay in range" {

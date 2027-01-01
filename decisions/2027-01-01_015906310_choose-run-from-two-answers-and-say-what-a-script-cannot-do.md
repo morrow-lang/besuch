@@ -16,6 +16,8 @@ The prompt ends with two answers, "Don’t run" and "Run". People choose with th
 
 The prompt also says what a script can’t do, such as going online, running programs or changing files. It only says so when Besuch can keep that promise.
 
+Emoji, colored labels and a color per permission make it quick to scan. Words say the same, and plain output has neither emoji nor colors.
+
 A prompt that is too tall for the terminal becomes more compact instead of turning into plain text.
 
 ## Why

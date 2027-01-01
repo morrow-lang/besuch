@@ -64,6 +64,15 @@ pub fn main() {
         ].join("\n"),
     )
     show(
+        "badge",
+        "  " + [
+            ui.badge(ui.Tone::Info, "New"),
+            ui.badge(ui.Tone::Success, "Ready"),
+            ui.badge(ui.Tone::Note, "Slow"),
+            ui.badge(ui.Tone::Error, "Failed"),
+        ].join("  ") + "  📦 Emoji work too",
+    )
+    show(
         "paragraph",
         ui.paragraph(
             "Long text breaks at spaces and stays easy to read, even in a very wide terminal. Every block fits the terminal, and falls back to a simpler form when there is no room.",

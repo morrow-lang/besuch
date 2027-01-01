@@ -14,15 +14,15 @@ use crate::review::{Review, Row};
 use crate::runs::Cost;
 use crate::setup::{Program, State};
 use crate::text::{clip, field, plain};
-use crate::theme::{Role, Theme};
+use crate::theme::{Depth, Role, Theme};
 
 /// The widest and narrowest layouts, and where the layout changes.
 const MAX_WIDTH: usize = 120;
 const MIN_WIDTH: usize = 32;
 const WIDE: usize = 64;
 const PROSE: usize = 72;
-/// Where the scope of a permission starts in a wide terminal.
-const SCOPE: usize = 26;
+/// The columns of an emoji and the space after it.
+const ICON: usize = 3;
 
 /// Characters that a terminal without UTF-8 cannot show, with their replacements.
 const ASCII: [(&str, &str); 10] = [
@@ -44,6 +44,8 @@ pub struct Screen {
     pub theme: Theme,
     pub width: usize,
     pub unicode: bool,
+    /// Whether to show emoji. Each one in use is two columns wide in every terminal.
+    pub icons: bool,
 }
 
 /// What stands above the permissions.
@@ -115,6 +117,23 @@ impl Line {
         self
     }
 
+    /// An emoji with a space after it, if this terminal shows them.
+    fn icon(mut self, icon: &str) -> Self {
+        if self.screen.icons {
+            self.used = self.used.saturating_add(ICON);
+            self.text.push_str(icon);
+            self.text.push(' ');
+        }
+        self
+    }
+
+    fn badge(mut self, role: Role, text: &str) -> Self {
+        let text = self.screen.glyphs(text);
+        self.used = self.used.saturating_add(self.screen.badge_width(&text));
+        self.text.push_str(&self.screen.theme.badge(role, &text));
+        self
+    }
+
     fn end(self) -> String {
         self.text
     }
@@ -122,10 +141,14 @@ impl Line {
 
 impl Screen {
     pub fn new(theme: Theme, width: u16) -> Self {
+        let unicode = crate::text::has_unicode();
+        // Pipes, `NO_COLOR` and the console of Linux get words only.
+        let console = std::env::var("TERM").is_ok_and(|term| term == "linux");
         Self {
             theme,
             width: usize::from(width).clamp(MIN_WIDTH, MAX_WIDTH),
-            unicode: crate::text::has_unicode(),
+            unicode,
+            icons: unicode && theme.depth != Depth::None && !console,
         }
     }
 
@@ -144,6 +167,26 @@ impl Screen {
             text: String::new(),
             used: 0,
         }
+    }
+
+    /// The columns that icons take before a text.
+    const fn icon_width(self) -> usize {
+        if self.icons { ICON } else { 0 }
+    }
+
+    /// Where the scope of a permission starts in a wide terminal.
+    const fn scope_at(self) -> usize {
+        26_usize.saturating_add(self.icon_width())
+    }
+
+    /// A badge has one space on each side.
+    fn badge_width(self, text: &str) -> usize {
+        let sides = if self.theme.depth == Depth::None {
+            0
+        } else {
+            2
+        };
+        text.width().saturating_add(sides)
     }
 
     const fn is_wide(self) -> bool {
@@ -172,7 +215,7 @@ impl Screen {
 
     /// A label with text beside it, or below it when the terminal is narrow.
     fn labelled(self, role: Role, label: &str, column: usize, text: &str) -> Vec<String> {
-        self.hanging(self.line().at(self.left()).paint(role, label), column, text)
+        self.hanging(self.line().at(self.left()).badge(role, label), column, text)
     }
 
     /// Put `text` at `column`, continuing `first`. Further lines start at the same column.
@@ -376,31 +419,45 @@ impl Screen {
     fn outlook(self, review: &Review) -> Vec<String> {
         let mut lines = self.verdict(&review.danger());
         if let Some(rest) = review.out_of_reach() {
-            lines.extend(self.fact(Role::Action, "It can’t", " ", &format!("{rest}.")));
+            lines.extend(self.fact(Role::Action, "🔒", "It can’t", " ", &format!("{rest}.")));
         }
         if let Some(time) = &review.time {
-            lines.extend(self.fact(Role::Ink, "Time", ": ", time));
+            lines.extend(self.fact(Role::Ink, "⏳", "Time", ": ", time));
         }
         lines
     }
 
     /// A labelled line below the rating. `joint` stands between both in a narrow terminal.
-    fn fact(self, role: Role, label: &str, joint: &str, text: &str) -> Vec<String> {
+    fn fact(self, role: Role, icon: &str, label: &str, joint: &str, text: &str) -> Vec<String> {
         if self.is_wide() {
-            let label = self.line().at(10).paint(role, label);
+            let label = self
+                .line()
+                .at(10_usize.saturating_sub(self.icon_width()))
+                .icon(icon)
+                .paint(role, label);
             return self.hanging(label, 23, text);
         }
         let left = self.left();
-        wrap(&format!("{label}{joint}{text}"), self.room(left))
-            .iter()
-            .map(|part| self.line().at(left).put(part).end())
-            .collect()
+        let column = left.saturating_add(self.icon_width());
+        let mut line = self.line().at(left).icon(icon);
+        let mut lines = Vec::new();
+        for part in wrap(&format!("{label}{joint}{text}"), self.room(column)) {
+            lines.push(line.at(column).put(&part).end());
+            line = self.line();
+        }
+        lines
     }
 
     fn heading(self, heading: Heading, review: &Review) -> Vec<String> {
         let name = |label: &str, text: &str| {
-            let first = self.line().at(self.left()).paint(Role::Ink, label);
-            let column = if self.is_wide() { 11 } else { 10 };
+            let visitor = label == crate::NAME;
+            let mut first = self.line().at(self.left());
+            let mut column = if self.is_wide() { 11_usize } else { 10 };
+            if visitor {
+                first = first.icon("🧳");
+                column = column.saturating_add(self.icon_width());
+            }
+            first = first.paint(Role::Ink, label);
             let parts = wrap(text, self.room(column));
             let mut lines = Vec::new();
             let mut line = first;
@@ -415,6 +472,7 @@ impl Screen {
             Heading::Update(origin) => {
                 let mut lines = name(crate::NAME, &field(origin));
                 let column = if self.is_wide() { 11 } else { self.left() };
+                let column = column.saturating_add(self.icon_width());
                 let new = review.rows.iter().filter(|row| row.new).count();
                 let text = if new == 0 {
                     "Changed since you last allowed it. It asks for nothing new."
@@ -480,36 +538,49 @@ impl Screen {
         if focused {
             line = line.paint(Role::Action, "›");
         }
-        let action = row.declaration.rule.kind.action();
-        if !row.on {
-            let line = line.at(state_at).paint(Role::Detail, "off");
-            return line.at(action_at).paint(Role::Detail, action);
-        }
-        let line = line.at(state_at).paint(Role::Ink, "on").at(action_at);
+        let kind = row.declaration.rule.kind;
+        let (role, state) = match (row.on, self.icons) {
+            (true, true) => (Role::Action, "● on"),
+            (false, true) => (Role::Detail, "○ off"),
+            (true, false) => (Role::Ink, "on"),
+            (false, false) => (Role::Detail, "off"),
+        };
+        let line = line
+            .at(state_at)
+            .paint(role, state)
+            .at(action_at.saturating_sub(self.icon_width()))
+            .icon(icon(kind));
         match level_role(level) {
-            Role::Ink => line.put(action),
-            role => line.paint(role, action),
+            _ if !row.on => line.paint(Role::Detail, kind.action()),
+            Role::Danger => line.paint(Role::Danger, kind.action()),
+            Role::Caution => line.paint(Role::Caution, kind.action()),
+            _ => line.put(kind.action()),
         }
     }
 
     /// Where the switch and the action of a permission start.
     const fn columns(self) -> (usize, usize) {
-        if self.is_wide() { (5, 11) } else { (4, 8) }
+        match (self.is_wide(), self.icons) {
+            (true, false) => (5, 11),
+            (true, true) => (5, 14),
+            (false, false) => (4, 8),
+            (false, true) => (4, 13),
+        }
     }
 
     /// A permission without its explanation, on one line if it fits. The last line is open.
     fn short_row(self, row: &Row, level: Level, focused: bool) -> (Vec<String>, Line) {
         let wide = self.is_wide();
         let (_, action_at) = self.columns();
-        let scope_at = if wide { SCOPE } else { action_at };
+        let scope_at = if wide { self.scope_at() } else { action_at };
         let mut lines = Vec::new();
         let mut line = self.switch(row, level, focused);
         let mut flags = Vec::new();
         if row.declaration.optional {
-            flags.push((None, "optional"));
+            flags.push((Role::Detail, "optional"));
         }
         if row.new {
-            flags.push((Some(Role::Caution), "NEW"));
+            flags.push((Role::Caution, "NEW"));
         }
         for (index, part) in wrap(
             &row.declaration.rule.describe(),
@@ -523,7 +594,7 @@ impl Screen {
                 lines.push(line.end());
                 line = self.line().at(scope_at);
             } else if wide {
-                line = line.at(SCOPE);
+                line = line.at(scope_at);
             } else {
                 line = line.put("  ");
             }
@@ -534,17 +605,17 @@ impl Screen {
             };
         }
         for (role, flag) in flags {
-            let beside = line.used.saturating_add(2).saturating_add(flag.width());
+            let beside = line
+                .used
+                .saturating_add(2)
+                .saturating_add(self.badge_width(flag));
             line = if beside > self.room(1) {
                 lines.push(line.end());
                 self.line().at(scope_at)
             } else {
                 line.put("  ")
             };
-            line = match role {
-                Some(role) => line.paint(role, flag),
-                None => line.put(flag),
-            };
+            line = line.badge(role, flag);
         }
         (lines, line)
     }
@@ -570,11 +641,11 @@ impl Screen {
         let flags = |mut line: Line, gap: &str| {
             let mut gap = gap;
             if row.declaration.optional {
-                line = line.put(gap).put("optional");
+                line = line.put(gap).badge(Role::Detail, "optional");
                 gap = "  ";
             }
             if row.new {
-                line = line.put(gap).paint(Role::Caution, "NEW");
+                line = line.put(gap).badge(Role::Caution, "NEW");
             }
             line
         };
@@ -589,17 +660,18 @@ impl Screen {
         let places = places(&row.uses, all_uses);
         let mut lines = Vec::new();
         if wide {
+            let scope_at = self.scope_at();
             // An action without a scope may be longer than its column.
-            let mut parts = wrap(&scope, self.room(SCOPE)).into_iter();
+            let mut parts = wrap(&scope, self.room(scope_at)).into_iter();
             line = if scope.is_empty() {
                 flags(line, "  ")
             } else {
                 let first = parts.next().unwrap_or_default();
-                paint_scope(line.at(SCOPE), &first)
+                paint_scope(line.at(scope_at), &first)
             };
             for part in parts {
                 lines.push(line.end());
-                line = paint_scope(self.line().at(SCOPE), &part);
+                line = paint_scope(self.line().at(scope_at), &part);
             }
             if !scope.is_empty() {
                 line = flags(line, "  ");
@@ -615,7 +687,7 @@ impl Screen {
             }
         } else {
             // Room for "optional" and "NEW" with their gaps.
-            const FLAGS: usize = 15;
+            const FLAGS: usize = 19;
             if line.used.saturating_add(FLAGS) < self.width {
                 lines.push(flags(line, "  ").end());
             } else {
@@ -668,25 +740,23 @@ impl Screen {
                 &"□".repeat(LEVELS.len().saturating_sub(filled)),
             )
             .put("  ")
-            .paint(role, title(danger.level));
+            .badge(role, title(danger.level));
         if self.is_wide() {
-            const TEXT: usize = 23;
-            let mut lines = self.hanging(line, TEXT, &danger.reason);
-            let worst = self.line().at(10).paint(Role::Ink, "Worst case");
-            lines.extend(self.hanging(worst, TEXT, &danger.worst_case));
+            let mut lines = self.hanging(line, 23, &danger.reason);
+            lines.extend(self.worst(danger));
             return lines;
         }
         let mut lines = vec![line.end()];
         let left = self.left();
-        for text in [
-            danger.reason.clone(),
-            format!("Worst case: {}", danger.worst_case),
-        ] {
-            for part in wrap(&text, self.room(left)) {
-                lines.push(self.line().at(left).put(&part).end());
-            }
+        for part in wrap(&danger.reason, self.room(left)) {
+            lines.push(self.line().at(left).put(&part).end());
         }
+        lines.extend(self.worst(danger));
         lines
+    }
+
+    fn worst(self, danger: &Danger) -> Vec<String> {
+        self.fact(Role::Ink, "💥", "Worst case", ": ", &danger.worst_case)
     }
 
     /// The keys below a prompt.
@@ -743,17 +813,25 @@ impl Screen {
             ];
         }
         let (at, _) = self.columns();
-        ["Don’t run", "Run"]
+        // Choosing to run something dangerous looks dangerous.
+        let run = match level_role(level) {
+            Role::Danger => Role::Danger,
+            _ => Role::Action,
+        };
+        [("🛑", "Don’t run", Role::Action), ("✅", "Run", run)]
             .iter()
             .enumerate()
-            .map(|(index, answer)| {
+            .map(|(index, (icon, answer, role))| {
                 let line = self.line().at(self.left());
                 if cursor.focus == first.saturating_add(index) {
                     line.paint(Role::Action, "›")
                         .at(at)
-                        .paint(Role::Action, answer)
+                        .icon(icon)
+                        .badge(*role, answer)
                 } else {
-                    line.at(at).put(answer)
+                    // A badge starts with a space, so the words stay where they are.
+                    let sides = self.badge_width("") / 2;
+                    line.at(at).icon(icon).put(&" ".repeat(sides)).put(answer)
                 }
                 .end()
             })
@@ -764,11 +842,12 @@ impl Screen {
     pub fn quiet(self, origin: &str, danger: &Danger) -> String {
         self.line()
             .at(self.left())
+            .icon("🧳")
             .paint(Role::Ink, crate::NAME)
             .put("  ")
             .put(&field(origin))
             .paint(Role::Detail, "  ·  ")
-            .paint(level_role(danger.level), title(danger.level))
+            .badge(level_role(danger.level), title(danger.level))
             .paint(Role::Detail, "  ·  ")
             .put(&danger.reason)
             .end()
@@ -804,7 +883,7 @@ impl Screen {
         let mut lines = self.labelled(
             Role::Danger,
             "Refused",
-            12,
+            12_usize.saturating_add(self.badge_width("")),
             &format!("{} does not declare everything it uses.", field(origin)),
         );
         lines.push(String::new());
@@ -850,7 +929,7 @@ impl Screen {
     }
 
     pub fn done(self, message: &str) -> Vec<String> {
-        self.message(Role::Ink, "Done", message)
+        self.message(Role::Action, "Done", message)
     }
 
     /// Which agent programs are connected, and how to connect the others.
@@ -902,8 +981,11 @@ impl Screen {
 
     fn message(self, role: Role, label: &str, message: &str) -> Vec<String> {
         let mut lines = Vec::new();
-        let mut first = self.line().at(self.left()).paint(role, label);
-        let column = self.left().saturating_add(label.width()).saturating_add(2);
+        let mut first = self.line().at(self.left()).badge(role, label);
+        let column = self
+            .left()
+            .saturating_add(self.badge_width(label))
+            .saturating_add(2);
         for text in plain(message).lines() {
             for part in wrap(text, self.room(column).min(PROSE)) {
                 lines.push(first.at(column).put(&part).end());
@@ -915,16 +997,17 @@ impl Screen {
 
     /// Blocked permissions that a script tried to use. `explain` says what that means.
     pub fn blocked<'a>(self, rows: impl Iterator<Item = &'a Row>, explain: bool) -> Vec<String> {
+        let start = 12_usize.saturating_add(self.badge_width(""));
         let mut lines = Vec::new();
         for row in rows {
-            let first = self.line().at(self.left()).paint(Role::Caution, "Blocked");
+            let first = self.line().at(self.left()).badge(Role::Caution, "Blocked");
             let text = rule_words(&row.declaration.rule);
             let place = places(&row.uses, false).join(" ");
-            lines.extend(self.hanging(first, 12, format!("{text}  {place}").trim_end()));
+            lines.extend(self.hanging(first, start, format!("{text}  {place}").trim_end()));
         }
         if explain {
             let text = "The script got an error instead. Change this with --review.";
-            let column = if self.is_wide() { 12 } else { self.left() };
+            let column = if self.is_wide() { start } else { self.left() };
             for part in wrap(text, self.room(column)) {
                 lines.push(self.line().at(column).paint(Role::Detail, &part).end());
             }
@@ -1082,9 +1165,20 @@ const fn title(level: Level) -> &'static str {
     }
 }
 
+const fn icon(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Read => "📖",
+        Kind::Write => "📝",
+        Kind::Env => "🔑",
+        Kind::Exec => "🚀",
+        Kind::Stdin => "💬",
+        Kind::Clock => "🕒",
+    }
+}
+
 const fn level_role(level: Level) -> Role {
     match level {
-        Level::Harmless | Level::Low => Role::Ink,
+        Level::Harmless | Level::Low => Role::Action,
         Level::Medium => Role::Caution,
         Level::High | Level::Critical => Role::Danger,
     }
@@ -1144,6 +1238,7 @@ mod tests {
     use super::*;
     use crate::danger::Place;
     use crate::permissions::Declaration;
+    use crate::text::without_styles;
 
     #[test]
     fn a_question_starts_with_what_matters_most() {
@@ -1213,25 +1308,28 @@ mod tests {
         assert_eq!(text, expected);
     }
 
-    #[test]
-    fn the_prompt_fits_low_terminals() {
-        let source = "// allow: exec gwscli because it lists your emails\n\
-                      // allow: env HOME because your login is there\n\
-                      // allow: stdin because you pick the emails\n\
-                      // allow: read args because a file can suggest emails\n";
-        let review = review(source);
-        let draw = |width, height, focus| {
-            let cursor = Cursor {
-                focus,
-                typed: "",
-                wrong: false,
-            };
-            screen(width).prompt(Heading::Script("a.mr"), &review, cursor, height)
-        };
+    const COLOR: Theme = Theme {
+        depth: Depth::Basic,
+        background: crate::theme::Background::Dark,
+    };
+
+    fn fits_low_terminals(review: &Review, theme: Theme) {
         for width in [40, 64, 80, 120] {
             for height in 5..40 {
                 for focus in 0..6 {
-                    let Some(lines) = draw(width, height, focus) else {
+                    let screen = Screen {
+                        icons: theme == COLOR,
+                        theme,
+                        ..screen(width)
+                    };
+                    let cursor = Cursor {
+                        focus,
+                        typed: "",
+                        wrong: false,
+                    };
+                    let Some(lines) =
+                        screen.prompt(Heading::Script("a.mr"), review, cursor, height)
+                    else {
                         let lowest = match width {
                             40 => 18,
                             64 => 14,
@@ -1240,6 +1338,7 @@ mod tests {
                         assert!(height < lowest, "{width} {height}");
                         continue;
                     };
+                    let lines: Vec<_> = lines.iter().map(|line| without_styles(line)).collect();
                     let text = joined(&lines);
                     assert!(lines.len() < height, "{width} {height}\n{text}");
                     assert!(
@@ -1256,12 +1355,57 @@ mod tests {
                         assert!(text.contains(needed), "{width} {height}\n{text}");
                     }
                     assert!(
-                        text.contains("4 permissions") || text.contains("command line"),
+                        text.contains("4 permissions") || text.contains("files named on"),
                         "{width} {height}\n{text}"
                     );
                 }
             }
         }
+    }
+
+    #[test]
+    fn icons_and_badges_come_with_color() {
+        let screen = Screen {
+            icons: true,
+            theme: COLOR,
+            ..screen(80)
+        };
+        let lines = screen.review(Heading::Script("a.mr"), &review(REPORT), Some(1));
+        let text = joined(&lines);
+        assert!(text.contains("\u{1b}[1;7;96m Low \u{1b}[0m"), "{text}");
+        let expected = "  \
+  🧳 besuch  a.mr
+
+    ● on  📖 Read files     files named on the command line     report.mr:12
+             Author  “it counts lines in these files”
+  › ○ off 🚀 Run program    \"git\"   optional                    report.mr:12
+             Author  “it shows who changed each file”
+
+  ■■□□□   Low         It can read the files you name on the command line.
+      💥 Worst case   Their contents end up on the screen.
+      🔒 It can’t     go online, run programs, change files or read others.
+";
+        assert_eq!(without_styles(&text), expected);
+    }
+
+    #[test]
+    fn the_prompt_fits_low_terminals() {
+        let source = "// allow: exec gwscli because it lists your emails\n\
+                      // allow: env HOME because your login is there\n\
+                      // allow: stdin because you pick the emails\n\
+                      // allow: read args because a file can suggest emails\n";
+        let review = review(source);
+        for theme in [Theme::PLAIN, COLOR] {
+            fits_low_terminals(&review, theme);
+        }
+        let draw = |width, height, focus| {
+            let cursor = Cursor {
+                focus,
+                typed: "",
+                wrong: false,
+            };
+            screen(width).prompt(Heading::Script("a.mr"), &review, cursor, height)
+        };
         let expected = "  \
   besuch  a.mr
     on    Run program    \"gwscli\"  Author  “it lists your emails”

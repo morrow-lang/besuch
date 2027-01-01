@@ -16,7 +16,10 @@ This was the proposal for the prompt that `src/view.rs` and `src/prompt.rs` now 
 - A `Time` line below the worst case shows how long earlier runs took.
 - `It can’t` below the worst case says what stays out of reach. It is missing when Besuch cannot promise that: at high and critical danger.
 - Below the rating stand two answers, `Don’t run` and `Run`. Up and Down move from the permissions to the answers, and Enter chooses. The focus starts on `Don’t run`. Only critical danger still needs the word `run`. `y` stays a short cut at low and medium danger.
-- The action of a permission has the color of its own danger, and is gray while it is off.
+- The action of a permission has the color of its own danger, and is gray while it is off. Low danger has the action color instead of ink.
+- Each kind of permission has an emoji, and so do the worst case, what the script can’t do, and both answers. Levels, flags, the focused answer and the labels of messages are badges: the color fills the background. Words always say the same, so nothing depends on color or emoji.
+- Use only emoji that Unicode shows as pictures by default, which are two columns wide everywhere. Signs such as ✏ or 🛡 need an extra character, and terminals disagree about their width.
+- Pipes, `NO_COLOR`, `TERM=dumb`, the Linux console and `BESUCH_PLAIN` get words only.
 - A prompt taller than the terminal gets one line per permission, then fewer empty lines, and at last shows only some permissions with a line that says so. The plain transcript is for the terminals where even that does not fit. It still asks for `run` at high danger.
 
  The examples use fictional revisions, files and ratings. The host supplies the actual rating and enforces all existing authorization checks. The examples assume any separate prerequisite for running Git has been met. [Help](mockups/help.ans) shows the requested command surface. Generate the complete options list from the shipping parser, including any retained prototype flags.

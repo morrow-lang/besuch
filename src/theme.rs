@@ -121,6 +121,15 @@ impl Theme {
         format!("\u{1b}[{bold}{}m{text}\u{1b}[0m", self.color(role))
     }
 
+    /// A label on a background of its color. Without colors, just the words.
+    pub fn badge(self, role: Role, text: &str) -> String {
+        if self.depth == Depth::None {
+            return text.to_owned();
+        }
+        // Swapping text and background keeps the contrast that the palette was checked for.
+        format!("\u{1b}[1;7;{}m {text} \u{1b}[0m", self.color(role))
+    }
+
     /// The color part of a style sequence.
     pub fn color(self, role: Role) -> String {
         let table = match self.background {

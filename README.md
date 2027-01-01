@@ -16,9 +16,9 @@ Before a script starts, Besuch shows which files, variables and programs it want
 besuch run github.com/morrow-lang/besuch/examples/report.mr README.md
 ```
 
-<p align="center"><img src="assets/prompt.png" alt="Besuch asks before it runs report.mr. Reading files is on, running git is optional and off. The danger is low." width="860"></p>
+<p align="center"><img src="assets/prompt.png" alt="Besuch asks before it runs report.mr. Reading files is on, running git is optional and off. The danger is low. It can’t go online, run programs, change files or read others. Don’t run is selected, with Run below it." width="860"></p>
 
-Press <kbd>Space</kbd> to switch a permission and watch the rating change. If you turn on `git` here, the danger goes from low to high, and Besuch asks you to type `run` instead of pressing <kbd>y</kbd>.
+Move with the arrow keys and choose **Run** or **Don’t run**. Press <kbd>Space</kbd> on a permission to switch it and watch the rating change. If you turn on `git` here, the danger goes from low to high. The line with what the script can’t do disappears, because Besuch cannot limit `git`.
 
 *Besuch* is German for a visit. The script comes in as your guest, and you decide which doors stay open.
 
@@ -71,10 +71,12 @@ The rating looks only at what the script could reach. It ignores what the author
 | Level | Example | To run it |
 | --- | --- | --- |
 | Harmless | Prints text | Nothing, it just runs |
-| Low | Reads files you name | <kbd>y</kbd> |
-| Medium | Changes files in a project, reads your keys | <kbd>y</kbd> |
-| High | Starts another program such as `git` | Type `run` |
+| Low | Reads files you name | Choose **Run**, or press <kbd>y</kbd> |
+| Medium | Changes files in a project, reads your keys | Choose **Run**, or press <kbd>y</kbd> |
+| High | Starts another program such as `git` | Choose **Run** |
 | Critical | Could take over your account, for example through shell settings | Type `run` |
+
+The question fits into a low terminal too: each permission then takes one line. Set `BESUCH_PLAIN=1` for a version in plain sentences that works with a screen reader.
 
 ### How long it takes
 

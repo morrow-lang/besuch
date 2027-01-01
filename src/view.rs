@@ -21,6 +21,8 @@ const MAX_WIDTH: usize = 120;
 const MIN_WIDTH: usize = 32;
 const WIDE: usize = 64;
 const PROSE: usize = 72;
+/// Where the scope of a permission starts in a wide terminal.
+const SCOPE: usize = 26;
 
 /// Characters that a terminal without UTF-8 cannot show, with their replacements.
 const ASCII: [(&str, &str); 10] = [
@@ -61,6 +63,26 @@ pub enum Heading<'a> {
         file: &'a str,
         origin: &'a str,
     },
+}
+
+impl<'a> Heading<'a> {
+    /// The script or app that the screen is about.
+    pub const fn subject(self) -> &'a str {
+        match self {
+            Self::Script(origin) | Self::Update(origin) | Self::Defaults(origin) => origin,
+            Self::Built { file, .. } | Self::App { file, .. } => file,
+        }
+    }
+}
+
+/// Where the person is in the prompt.
+#[derive(Debug, Clone, Copy)]
+pub struct Cursor<'a> {
+    /// A permission, or one of the two answers after the last permission.
+    pub focus: usize,
+    /// What stands in the confirmation field.
+    pub typed: &'a str,
+    pub wrong: bool,
 }
 
 /// One line under construction. Columns count from 1, as in the design.
@@ -143,6 +165,11 @@ impl Screen {
             .max(8)
     }
 
+    /// Like `room`, but zero if nothing fits.
+    fn space(self, column: usize) -> usize {
+        self.room(1).saturating_sub(column.saturating_sub(1))
+    }
+
     /// A label with text beside it, or below it when the terminal is narrow.
     fn labelled(self, role: Role, label: &str, column: usize, text: &str) -> Vec<String> {
         self.hanging(self.line().at(self.left()).paint(role, label), column, text)
@@ -172,25 +199,199 @@ impl Screen {
         let mut lines = self.heading(heading, review);
         for (index, row) in review.rows.iter().enumerate() {
             let all_uses = matches!(heading, Heading::Defaults(_));
-            lines.extend(self.row(row, focus == Some(index), all_uses));
+            let level = review.level_of(row);
+            lines.extend(self.row(row, level, focus == Some(index), all_uses));
         }
         if !review.rows.is_empty() {
             lines.push(String::new());
         }
-        lines.extend(self.verdict(&review.danger()));
+        lines.extend(self.outlook(review));
+        lines
+    }
+
+    /// The whole prompt in fewer than `height` lines, or `None` if that is impossible.
+    ///
+    /// A low terminal gets one line per permission, then fewer empty lines, and at last only some
+    /// of the permissions at a time. The rating and the answers are always there.
+    pub fn prompt(
+        self,
+        heading: Heading,
+        review: &Review,
+        cursor: Cursor,
+        height: usize,
+    ) -> Option<Vec<String>> {
+        let gap = || vec![String::new()];
+        let level = review.danger().level;
+        let answers = self.answers(level, review.rows.len(), cursor);
+        let keys = self.keys(level);
+        let fits = |lines: &Vec<String>| lines.len() < height;
+
+        let full = [
+            gap(),
+            self.review(heading, review, Some(cursor.focus)),
+            gap(),
+            answers.clone(),
+            gap(),
+            keys.clone(),
+        ]
+        .concat();
+        if fits(&full) {
+            return Some(full);
+        }
+
+        let mut head = self.heading(heading, review);
+        let verdict = self.outlook(review);
+        head.retain(|line| !line.is_empty());
+        let fixed = [&head, &verdict, &answers, &keys]
+            .iter()
+            .fold(0_usize, |sum, part| sum.saturating_add(part.len()));
+        let room = height.checked_sub(1)?.checked_sub(fixed)?;
+        let rows = self
+            .some_rows(
+                &self.short_rows(review, cursor.focus, true),
+                cursor.focus,
+                room,
+            )
+            .or_else(|| {
+                let rows = self.short_rows(review, cursor.focus, false);
+                self.some_rows(&rows, cursor.focus, room)
+            })?;
+        // The first empty lines go where they help most: around the rating.
+        let spare = room.saturating_sub(rows.len());
+        let gap = |rank: usize| vec![String::new(); usize::from(spare > rank)];
+        Some(
+            [
+                gap(4),
+                head,
+                gap(2),
+                rows,
+                gap(1),
+                verdict,
+                gap(0),
+                answers,
+                gap(3),
+                keys,
+            ]
+            .concat(),
+        )
+    }
+
+    /// Every permission on one line, if it fits. With `explain`, the focused one also shows what
+    /// its line has no room for.
+    fn short_rows(self, review: &Review, focus: usize, explain: bool) -> Vec<Vec<String>> {
+        let rows: Vec<_> = review
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| {
+                let focused = index == focus;
+                let (lines, last) = self.short_row(row, review.level_of(row), focused);
+                (row, focused && explain, lines, last)
+            })
+            .collect();
+        let beside = |last: &Line| last.used.saturating_add(3);
+        // Explanations beside their permission share a column. A long scope may go past it.
+        let fitting: Vec<_> = rows
+            .iter()
+            .filter_map(|(row, .., last)| {
+                let width = author(row.declaration.reason.as_deref()?).width();
+                (width <= self.space(beside(last))).then(|| (beside(last), width))
+            })
+            .collect();
+        let column = fitting
+            .iter()
+            .map(|(column, _)| *column)
+            .filter(|column| {
+                fitting
+                    .iter()
+                    .all(|(own, width)| own > column || *width <= self.space(*column))
+            })
+            .max()
+            .unwrap_or(0);
+        rows.into_iter()
+            .map(|(row, explain, mut lines, last)| {
+                let Some(reason) = &row.declaration.reason else {
+                    lines.push(last.end());
+                    return lines;
+                };
+                let quote = author(reason);
+                let own = beside(&last);
+                if quote.width() <= self.space(own) {
+                    lines.push(last.at(column.max(own)).paint(Role::Detail, &quote).end());
+                    return lines;
+                }
+                lines.push(last.end());
+                if explain {
+                    let (state_at, action_at) = self.columns();
+                    let column = if self.is_wide() { action_at } else { state_at };
+                    lines.extend(self.reason(reason, column));
+                }
+                lines
+            })
+            .collect()
+    }
+
+    /// As many permissions as fit into `room` lines, with the focused one among them, and a line
+    /// that says how many there are.
+    fn some_rows(self, rows: &[Vec<String>], focus: usize, room: usize) -> Option<Vec<String>> {
+        let size = |rows: &[Vec<String>]| {
+            rows.iter()
+                .fold(0_usize, |sum, row| sum.saturating_add(row.len()))
+        };
+        if size(rows) <= room {
+            return Some(rows.concat());
+        }
+        let room = room.checked_sub(1)?;
+        // New permissions come first, so start there unless the person moved on.
+        let focus = if focus < rows.len() { focus } else { 0 };
+        let start = (0..=focus).find(|start| {
+            rows.get(*start..=focus)
+                .is_some_and(|rows| size(rows) <= room)
+        })?;
+        let end = (focus.saturating_add(1)..=rows.len())
+            .rev()
+            .find(|end| rows.get(start..*end).is_some_and(|rows| size(rows) <= room))?;
+        let mut lines = rows.get(start..end)?.concat();
+        let first = start.saturating_add(1);
+        let shown = if first == end {
+            end.to_string()
+        } else {
+            format!("{first} to {end}")
+        };
+        let more = format!(
+            "{shown} of {} permissions. ↑↓ shows the others.",
+            rows.len()
+        );
+        let column = if self.is_wide() { 11 } else { 4 };
+        lines.push(
+            self.line()
+                .at(column)
+                .paint(Role::Caution, clip(&self.glyphs(&more), self.room(column)))
+                .end(),
+        );
+        Some(lines)
+    }
+
+    /// The rating, what stays out of reach and the usual time.
+    fn outlook(self, review: &Review) -> Vec<String> {
+        let mut lines = self.verdict(&review.danger());
+        if let Some(rest) = review.out_of_reach() {
+            lines.extend(self.fact(Role::Action, "It can’t", " ", &format!("{rest}.")));
+        }
         if let Some(time) = &review.time {
-            lines.extend(self.time(time));
+            lines.extend(self.fact(Role::Ink, "Time", ": ", time));
         }
         lines
     }
 
-    fn time(self, time: &str) -> Vec<String> {
+    /// A labelled line below the rating. `joint` stands between both in a narrow terminal.
+    fn fact(self, role: Role, label: &str, joint: &str, text: &str) -> Vec<String> {
         if self.is_wide() {
-            let label = self.line().at(10).paint(Role::Ink, "Time");
-            return self.hanging(label, 23, time);
+            let label = self.line().at(10).paint(role, label);
+            return self.hanging(label, 23, text);
         }
         let left = self.left();
-        wrap(&format!("Time: {time}"), self.room(left))
+        wrap(&format!("{label}{joint}{text}"), self.room(left))
             .iter()
             .map(|part| self.line().at(left).put(part).end())
             .collect()
@@ -271,19 +472,101 @@ impl Screen {
         lines
     }
 
-    fn row(self, row: &Row, focused: bool, all_uses: bool) -> Vec<String> {
-        let wide = self.is_wide();
-        let (state_at, action_at) = if wide { (5, 11) } else { (4, 8) };
+    /// The start of a permission: focus, switch and action. The color of the action shows how
+    /// dangerous this permission is on its own.
+    fn switch(self, row: &Row, level: Level, focused: bool) -> Line {
+        let (state_at, action_at) = self.columns();
         let mut line = self.line().at(self.left());
         if focused {
             line = line.paint(Role::Action, "›");
         }
-        line = if row.on {
-            line.at(state_at).paint(Role::Ink, "on")
-        } else {
-            line.at(state_at).paint(Role::Detail, "off")
-        };
-        line = line.at(action_at).put(row.declaration.rule.kind.action());
+        let action = row.declaration.rule.kind.action();
+        if !row.on {
+            let line = line.at(state_at).paint(Role::Detail, "off");
+            return line.at(action_at).paint(Role::Detail, action);
+        }
+        let line = line.at(state_at).paint(Role::Ink, "on").at(action_at);
+        match level_role(level) {
+            Role::Ink => line.put(action),
+            role => line.paint(role, action),
+        }
+    }
+
+    /// Where the switch and the action of a permission start.
+    const fn columns(self) -> (usize, usize) {
+        if self.is_wide() { (5, 11) } else { (4, 8) }
+    }
+
+    /// A permission without its explanation, on one line if it fits. The last line is open.
+    fn short_row(self, row: &Row, level: Level, focused: bool) -> (Vec<String>, Line) {
+        let wide = self.is_wide();
+        let (_, action_at) = self.columns();
+        let scope_at = if wide { SCOPE } else { action_at };
+        let mut lines = Vec::new();
+        let mut line = self.switch(row, level, focused);
+        let mut flags = Vec::new();
+        if row.declaration.optional {
+            flags.push((None, "optional"));
+        }
+        if row.new {
+            flags.push((Some(Role::Caution), "NEW"));
+        }
+        for (index, part) in wrap(
+            &row.declaration.rule.describe(),
+            self.room(scope_at).min(PROSE),
+        )
+        .iter()
+        .enumerate()
+        {
+            let beside = line.used.saturating_add(2).saturating_add(part.width());
+            if index > 0 || beside > self.room(1) {
+                lines.push(line.end());
+                line = self.line().at(scope_at);
+            } else if wide {
+                line = line.at(SCOPE);
+            } else {
+                line = line.put("  ");
+            }
+            line = if row.declaration.rule.is_wildcard() {
+                line.paint(Role::Ink, part)
+            } else {
+                line.put(part)
+            };
+        }
+        for (role, flag) in flags {
+            let beside = line.used.saturating_add(2).saturating_add(flag.width());
+            line = if beside > self.room(1) {
+                lines.push(line.end());
+                self.line().at(scope_at)
+            } else {
+                line.put("  ")
+            };
+            line = match role {
+                Some(role) => line.paint(role, flag),
+                None => line.put(flag),
+            };
+        }
+        (lines, line)
+    }
+
+    /// The author's explanation below a permission.
+    fn reason(self, reason: &str, column: usize) -> Vec<String> {
+        let room = self.room(column).saturating_sub(10).min(PROSE);
+        wrap(reason, room)
+            .iter()
+            .map(|part| {
+                self.line()
+                    .at(column)
+                    .paint(Role::Detail, &author(part))
+                    .end()
+            })
+            .collect()
+    }
+
+    fn row(self, row: &Row, level: Level, focused: bool, all_uses: bool) -> Vec<String> {
+        let wide = self.is_wide();
+        let (state_at, action_at) = self.columns();
+        let mut line = self.switch(row, level, focused);
         let flags = |mut line: Line, gap: &str| {
             let mut gap = gap;
             if row.declaration.optional {
@@ -306,7 +589,6 @@ impl Screen {
         let places = places(&row.uses, all_uses);
         let mut lines = Vec::new();
         if wide {
-            const SCOPE: usize = 26;
             // An action without a scope may be longer than its column.
             let mut parts = wrap(&scope, self.room(SCOPE)).into_iter();
             line = if scope.is_empty() {
@@ -353,14 +635,7 @@ impl Screen {
             }
         }
         if let Some(reason) = &row.declaration.reason {
-            let column = if wide { action_at } else { state_at };
-            let room = self.room(column).saturating_sub(10).min(PROSE);
-            // Only Besuch writes these quotes, so the author's text cannot close them.
-            let reason = reason.replace(['“', '”'], "\"");
-            for part in wrap(&reason, room) {
-                let quote = format!("Author  “{part}”");
-                lines.push(self.line().at(column).paint(Role::Detail, &quote).end());
-            }
+            lines.extend(self.reason(reason, if wide { action_at } else { state_at }));
         }
         lines
     }
@@ -414,10 +689,13 @@ impl Screen {
         lines
     }
 
-    /// The keys below a prompt. `typed` is what stands in the confirmation field.
-    pub fn keys(self, level: Level, typed: &str, wrong: bool) -> Vec<String> {
-        let mut keys = vec![("↑↓", "move"), ("Space", "toggle")];
+    /// The keys below a prompt.
+    fn keys(self, level: Level) -> Vec<String> {
+        let mut keys = vec![("↑↓", "move"), ("Space", "on or off")];
         if !needs_word(level) {
+            keys.push(("Enter", "choose"));
+        }
+        if level < Level::High {
             keys.push(("y", "run"));
         }
         keys.push(("Esc", "cancel"));
@@ -440,25 +718,46 @@ impl Screen {
             first = false;
         }
         lines.push(line.end());
+        lines
+    }
+
+    /// The two answers to choose from, or the field for the word that critical danger needs.
+    /// `first` is the focus that stands for the first answer.
+    fn answers(self, level: Level, first: usize, cursor: Cursor) -> Vec<String> {
         if needs_word(level) {
-            let ask = if wrong {
+            let ask = if cursor.wrong {
                 "Type run to confirm."
             } else if self.is_wide() {
                 "Type run and press Enter to allow this."
             } else {
                 "Type run, then Enter."
             };
-            lines.push(
+            return vec![
                 self.line()
                     .at(self.left())
                     .put(ask)
                     .put("  ")
                     .paint(Role::Action, "› ")
-                    .paint(Role::Ink, typed)
+                    .paint(Role::Ink, cursor.typed)
                     .end(),
-            );
+            ];
         }
-        lines
+        let (at, _) = self.columns();
+        ["Don’t run", "Run"]
+            .iter()
+            .enumerate()
+            .map(|(index, answer)| {
+                let line = self.line().at(self.left());
+                if cursor.focus == first.saturating_add(index) {
+                    line.paint(Role::Action, "›")
+                        .at(at)
+                        .paint(Role::Action, answer)
+                } else {
+                    line.at(at).put(answer)
+                }
+                .end()
+            })
+            .collect()
     }
 
     /// The single line for a script that runs without a question.
@@ -704,9 +1003,9 @@ impl Screen {
     }
 }
 
-/// Whether to ask for a typed word instead of one key.
+/// Whether the prompt asks for a typed word instead of a choice.
 pub fn needs_word(level: Level) -> bool {
-    level >= Level::High
+    level >= Level::Critical
 }
 
 pub fn joined(lines: &[String]) -> String {
@@ -789,6 +1088,11 @@ const fn level_role(level: Level) -> Role {
         Level::Medium => Role::Caution,
         Level::High | Level::Critical => Role::Danger,
     }
+}
+
+/// What the author says. Only Besuch writes these quotes, so the text cannot close them.
+fn author(reason: &str) -> String {
+    format!("Author  “{}”", reason.replace(['“', '”'], "\""))
 }
 
 fn count(number: usize, noun: &str) -> String {
@@ -904,8 +1208,74 @@ mod tests {
 
   ■■□□□  Low          It can read the files you name on the command line.
          Worst case   Their contents end up on the screen.
+         It can’t     go online, run programs, change files or read others.
 ";
         assert_eq!(text, expected);
+    }
+
+    #[test]
+    fn the_prompt_fits_low_terminals() {
+        let source = "// allow: exec gwscli because it lists your emails\n\
+                      // allow: env HOME because your login is there\n\
+                      // allow: stdin because you pick the emails\n\
+                      // allow: read args because a file can suggest emails\n";
+        let review = review(source);
+        let draw = |width, height, focus| {
+            let cursor = Cursor {
+                focus,
+                typed: "",
+                wrong: false,
+            };
+            screen(width).prompt(Heading::Script("a.mr"), &review, cursor, height)
+        };
+        for width in [40, 64, 80, 120] {
+            for height in 5..40 {
+                for focus in 0..6 {
+                    let Some(lines) = draw(width, height, focus) else {
+                        let lowest = match width {
+                            40 => 18,
+                            64 => 14,
+                            _ => 9,
+                        };
+                        assert!(height < lowest, "{width} {height}");
+                        continue;
+                    };
+                    let text = joined(&lines);
+                    assert!(lines.len() < height, "{width} {height}\n{text}");
+                    assert!(
+                        lines.iter().all(|line| line.width() < width.into()),
+                        "{text}"
+                    );
+                    assert_eq!(text.matches('›').count(), 1, "{width} {height}\n{text}");
+                    for needed in ["High", "Don’t run", "  Run\n", "Esc"] {
+                        let needed = if focus == 5 {
+                            needed.trim_start()
+                        } else {
+                            needed
+                        };
+                        assert!(text.contains(needed), "{width} {height}\n{text}");
+                    }
+                    assert!(
+                        text.contains("4 permissions") || text.contains("command line"),
+                        "{width} {height}\n{text}"
+                    );
+                }
+            }
+        }
+        let expected = "  \
+  besuch  a.mr
+    on    Run program    \"gwscli\"  Author  “it lists your emails”
+    on    Read variable  \"HOME\"    Author  “your login is there”
+    on    Read your input          Author  “you pick the emails”
+    on    Read files     files named on the command line
+  ■■■■□  High         It can start gwscli, which Besuch cannot limit.
+         Worst case   It could delete your files or send them to someone.
+
+  › Don’t run
+    Run
+  ↑↓ move    Space on or off    Enter choose    Esc cancel
+";
+        assert_eq!(joined(&draw(80, 12, 4).unwrap()), expected);
     }
 
     #[test]
@@ -919,7 +1289,6 @@ mod tests {
         for width in [32, 40, 63, 64, 80, 120] {
             let screen = screen(width);
             let mut lines = screen.review(Heading::Update(&long), &review, Some(0));
-            lines.extend(screen.keys(Level::High, "run", false));
             lines.extend(screen.error(&format!("cannot read {long}\nTry again.")));
             for line in &lines {
                 assert!(line.width() < width.into(), "{width}: {line}");
@@ -948,7 +1317,7 @@ mod tests {
             ..screen(80)
         };
         let mut lines = screen.review(Heading::Script("a.mr"), &review(REPORT), Some(0));
-        lines.extend(screen.keys(Level::High, "", false));
+        lines.extend(screen.keys(Level::High));
         assert!(joined(&lines).is_ascii());
     }
 }

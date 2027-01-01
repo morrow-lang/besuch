@@ -90,6 +90,37 @@ pub fn rate(allowed: &Permissions, place: &Place) -> Danger {
     worst
 }
 
+/// What stays out of reach, as the end of "It can’t". `None` if Besuch cannot promise that: a
+/// started program can do anything, and so can someone who changes your shell settings.
+pub fn out_of_reach(allowed: &Permissions, place: &Place) -> Option<String> {
+    let rules = allowed.rules();
+    if rate(allowed, place).level > Level::Medium {
+        return None;
+    }
+    // Whether rules of one kind reach nothing, a few files or a lot.
+    let reach = |kind: Kind| {
+        let same = rules.iter().filter(|rule| rule.kind == kind);
+        same.map(|rule| widest(&rule.scope, place)).max()
+    };
+    let write = match reach(Kind::Write) {
+        None if reach(Kind::Read).is_none() => Some("change"),
+        None => Some("change files"),
+        Some(Area::Small) => Some("change other files"),
+        Some(_) => None,
+    };
+    let read = match reach(Kind::Read) {
+        None => Some("read files"),
+        Some(Area::Small) if write == Some("change files") => Some("read others"),
+        Some(Area::Small) => Some("read other files"),
+        Some(_) => None,
+    };
+    let mut parts = vec!["go online", "run programs"];
+    parts.extend(write);
+    parts.extend(read);
+    let last = parts.pop()?;
+    Some(format!("{} or {last}", parts.join(", ")))
+}
+
 fn rate_rule(rule: &Rule, place: &Place) -> Danger {
     let scope = rule.scope.as_str();
     let (level, reason, worst_case) = match rule.kind {
@@ -315,6 +346,42 @@ fn runs_anything(program: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_kept_promises_are_shown() {
+        for (rules, expected) in [
+            (
+                "clock",
+                Some("go online, run programs, change or read files"),
+            ),
+            (
+                "read args",
+                Some("go online, run programs, change files or read others"),
+            ),
+            (
+                "read args\nread *",
+                Some("go online, run programs or change files"),
+            ),
+            (
+                "write args",
+                Some("go online, run programs, change other files or read files"),
+            ),
+            (
+                "read *\nenv *",
+                Some("go online, run programs or change files"),
+            ),
+            ("exec git", None),
+            ("read args\nexec git", None),
+            ("write *", None),
+        ] {
+            let place = Place {
+                args: vec![String::from("/work/a.txt")],
+                ..Place::default()
+            };
+            let found = out_of_reach(&Permissions::from_lines(rules).unwrap(), &place);
+            assert_eq!(found.as_deref(), expected, "{rules}");
+        }
+    }
+
     use super::*;
 
     fn level(rules: &str, args: &[&str]) -> Level {

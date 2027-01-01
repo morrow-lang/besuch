@@ -94,12 +94,13 @@ nav a:hover, nav a[aria-current] { text-decoration: underline; text-decoration-c
 .danger { color: var(--coral); font-weight: 700; }
 .row { display: grid; grid-template-columns: 2ch 5ch 15ch minmax(0, 1fr) auto; column-gap: 1ch; margin-bottom: 4px; cursor: pointer; }
 .row .why { grid-column: 3 / -1; }
+.row.answer { grid-template-columns: 2ch auto; justify-content: start; }
 .row .cur { visibility: hidden; }
 .row.at .cur { visibility: visible; }
 .screen:not(:focus) .row.at .cur { opacity: .75; }
 .verdict { display: grid; grid-template-columns: 6ch 12ch minmax(0, 1fr); column-gap: 1ch; margin-block: 20px; }
 .verdict .w { grid-column: 2; }
-.keys { display: flex; flex-wrap: wrap; gap: 0 3ch; }
+.keys { display: flex; flex-wrap: wrap; gap: 0 3ch; margin-top: 18px; }
 .out { white-space: pre; overflow-x: auto; margin: 18px 0 0; }
 .name { margin-bottom: 18px; }
 .act { padding: 0 14px; min-height: 48px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
@@ -187,7 +188,7 @@ footer.band { display: grid; gap: 18px; padding-block: 48px; }
   .row .cur { grid-column: 1; } .row .on { grid-column: 2; } .row .cur, .row .on, .row .what { grid-row: 1; }
   .row .why { grid-column: 3; }
   .verdict { grid-template-columns: 6ch minmax(0, 1fr); }
-  .verdict > :nth-child(3), .verdict > .w, .verdict > :nth-child(5) { grid-column: 1 / -1; }
+  .verdict > :nth-child(3), .verdict > .w, .verdict > :nth-child(5), .verdict > :nth-child(7) { grid-column: 1 / -1; }
   .log article { grid-template-columns: minmax(0, 1fr); }
   .copy { width: 100%; justify-content: space-between; }
 }

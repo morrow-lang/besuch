@@ -1,7 +1,7 @@
 //! The choices a person makes before a script runs.
 
 use crate::approvals::Approval;
-use crate::danger::{Danger, Level, Place, rate};
+use crate::danger::{Danger, Level, Place, out_of_reach, rate};
 use crate::permissions::{Decision, Declaration, Permissions, Rule};
 use crate::plan::Plan;
 
@@ -93,6 +93,20 @@ impl Review {
 
     pub fn danger(&self) -> Danger {
         rate(&self.decision().allowed, &self.place)
+    }
+
+    /// What the script cannot do with the permissions that are on.
+    pub fn out_of_reach(&self) -> Option<String> {
+        out_of_reach(&self.decision().allowed, &self.place)
+    }
+
+    /// How dangerous one permission is on its own.
+    pub fn level_of(&self, row: &Row) -> Level {
+        rate(
+            &Permissions::new([row.declaration.rule.clone()]),
+            &self.place,
+        )
+        .level
     }
 
     pub fn toggle(&mut self, index: usize) {

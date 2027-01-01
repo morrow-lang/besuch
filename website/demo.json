@@ -32,6 +32,7 @@
     "level": "Low",
     "reason": "It can read the files you name on the command line.",
     "worst": "Their contents end up on the screen.",
+    "cannot": "go online, run programs, change files or read others.",
     "output": [
      [
       "",
@@ -184,6 +185,7 @@
     "level": "Harmless",
     "reason": "It can only print text.",
     "worst": "Misleading text on your screen.",
+    "cannot": "go online, run programs, change or read files.",
     "output": [
      [
       "",
@@ -435,6 +437,7 @@
     "level": "Harmless",
     "reason": "It can only print text.",
     "worst": "Misleading text on your screen.",
+    "cannot": "go online, run programs, change or read files.",
     "output": [
      [
       "",
@@ -539,6 +542,7 @@
     "level": "Medium",
     "reason": "It can read GITHUB_TOKEN, which looks like a secret.",
     "worst": "Your keys end up on screen or in a file it writes.",
+    "cannot": "go online, run programs, change or read files.",
     "output": [
      [
       "",
@@ -662,6 +666,7 @@
     "level": "Harmless",
     "reason": "It can only print text.",
     "worst": "Misleading text on your screen.",
+    "cannot": "go online, run programs, change or read files.",
     "output": [
      [
       "",
@@ -674,6 +679,7 @@
     "level": "Harmless",
     "reason": "It can only print text and see the time or your input.",
     "worst": "Misleading text on your screen.",
+    "cannot": "go online, run programs, change or read files.",
     "output": [
      [
       "",

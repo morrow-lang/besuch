@@ -2,16 +2,20 @@
 //!
 //! Keys come from the terminal itself, never from piped input, so a pipe cannot answer.
 //! Nothing of the script has run while this is on the screen.
+//!
+//! The focus moves through the permissions and then to the two answers. It starts on the answer
+//! that runs nothing, so a habitual Enter is never a yes.
 
 use std::io::{self, BufRead, IsTerminal as _, Write as _};
 
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, read};
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode, size};
 
+use crate::danger::Level;
 use crate::live::{RawMode, discard_input, redraw};
 use crate::review::Review;
 use crate::theme::Theme;
-use crate::view::{Heading, Screen, joined, needs_word};
+use crate::view::{Cursor, Heading, Screen, joined, needs_word};
 
 const WORD: &str = "run";
 const MAX_TYPED: usize = 16;
@@ -35,12 +39,27 @@ enum Step {
 /// The prompt's state, apart from the terminal.
 struct Prompt<'a> {
     review: &'a mut Review,
+    /// A permission, or after the last one "Don’t run" and "Run".
     focus: usize,
     typed: String,
     wrong: bool,
 }
 
-impl Prompt<'_> {
+impl<'a> Prompt<'a> {
+    fn new(review: &'a mut Review) -> Self {
+        let focus = if needs_word(review.danger().level) {
+            review.first_choice()
+        } else {
+            review.rows.len()
+        };
+        Self {
+            review,
+            focus,
+            typed: String::new(),
+            wrong: false,
+        }
+    }
+
     fn key(&mut self, code: KeyCode, modifiers: KeyModifiers) -> Step {
         let level = self.review.danger().level;
         let control = modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
@@ -56,7 +75,7 @@ impl Prompt<'_> {
                     return Step::Rerated;
                 }
             }
-            KeyCode::Char('y') if !control && !needs_word(level) => {
+            KeyCode::Char('y') if !control && level < Level::High => {
                 return Step::Done(Answer::Run);
             }
             KeyCode::Char(ch)
@@ -78,13 +97,24 @@ impl Prompt<'_> {
                 self.clear();
                 self.wrong = true;
             }
+            KeyCode::Enter => match self.focus.checked_sub(self.review.rows.len()) {
+                Some(0) => return Step::Done(Answer::Cancel),
+                Some(_) => return Step::Done(Answer::Run),
+                None => {}
+            },
             _ => {}
         }
         Step::Stay
     }
 
     fn focus_on(&mut self, index: usize) {
-        self.focus = index.min(self.review.rows.len().saturating_sub(1));
+        let answers = if needs_word(self.review.danger().level) {
+            0
+        } else {
+            2
+        };
+        let places = self.review.rows.len().saturating_add(answers);
+        self.focus = index.min(places.saturating_sub(1));
         self.clear();
     }
 
@@ -93,12 +123,13 @@ impl Prompt<'_> {
         self.wrong = false;
     }
 
-    fn lines(&self, screen: Screen, heading: Heading) -> Vec<String> {
-        let mut lines = vec![String::new()];
-        lines.extend(screen.review(heading, self.review, Some(self.focus)));
-        lines.push(String::new());
-        lines.extend(screen.keys(self.review.danger().level, &self.typed, self.wrong));
-        lines
+    fn lines(&self, screen: Screen, heading: Heading, height: u16) -> Option<Vec<String>> {
+        let cursor = Cursor {
+            focus: self.focus,
+            typed: &self.typed,
+            wrong: self.wrong,
+        };
+        screen.prompt(heading, self.review, cursor, height.into())
     }
 }
 
@@ -113,17 +144,13 @@ pub fn ask(theme: Theme, heading: Heading, review: &mut Review) -> Option<Answer
     let drained = discard_input();
     disable_raw_mode().ok()?;
     drained.ok()?;
-    let mut prompt = Prompt {
-        focus: review.first_choice(),
-        review,
-        typed: String::new(),
-        wrong: false,
-    };
+    let mut prompt = Prompt::new(review);
+    let mut small = false;
     if !Theme::plain_mode() {
         // `None` means that the prompt does not fit.
         match live(theme, heading, &mut prompt) {
             Ok(Some(answer)) => return Some(answer),
-            Ok(None) => {}
+            Ok(None) => small = true,
             Err(_) => return Some(Answer::Cancel),
         }
     }
@@ -132,6 +159,10 @@ pub fn ask(theme: Theme, heading: Heading, review: &mut Review) -> Option<Answer
     } else {
         Box::new(io::BufReader::new(std::fs::File::open("/dev/tty").ok()?))
     };
+    if small {
+        let _ = io::stderr()
+            .write_all(b"Make this terminal larger to choose with the arrow keys instead.\n");
+    }
     Some(transcript(theme, heading, prompt.review, input, |text| {
         let _ = io::stderr().write_all(text.as_bytes());
     }))
@@ -143,11 +174,13 @@ fn live(theme: Theme, heading: Heading, prompt: &mut Prompt) -> io::Result<Optio
     loop {
         let (width, height) = size()?;
         let screen = Screen::new(theme, width);
-        let lines = prompt.lines(screen, heading);
-        if width < NARROWEST || lines.len() >= usize::from(height) {
+        let lines = prompt
+            .lines(screen, heading, height)
+            .filter(|_| width >= NARROWEST);
+        let Some(lines) = lines else {
             redraw(&mut drawn, &[], width)?;
             return Ok(None);
-        }
+        };
         redraw(&mut drawn, &lines, width)?;
         let step = match read()? {
             Event::Key(key) if key.kind != KeyEventKind::Release => {
@@ -165,6 +198,9 @@ fn live(theme: Theme, heading: Heading, prompt: &mut Prompt) -> io::Result<Optio
             Step::Done(answer) => {
                 let mut lines = vec![String::new()];
                 lines.extend(screen.review(heading, prompt.review, None));
+                if lines.len() >= usize::from(height) {
+                    lines = vec![screen.quiet(heading.subject(), &prompt.review.danger())];
+                }
                 lines.push(String::new());
                 redraw(&mut drawn, &lines, width)?;
                 drop(raw);
@@ -186,12 +222,8 @@ fn transcript(
         theme: Theme::PLAIN,
         ..Screen::new(theme, 80)
     };
-    let origin = match heading {
-        Heading::Script(origin) | Heading::Update(origin) | Heading::Defaults(origin) => origin,
-        Heading::Built { file, .. } | Heading::App { file, .. } => file,
-    };
     let list = |review: &Review| {
-        let mut lines = vec![crate::text::field(origin)];
+        let mut lines = vec![crate::text::field(heading.subject())];
         for (index, row) in review.rows.iter().enumerate() {
             lines.push(screen.spoken(index.saturating_add(1), row));
         }
@@ -202,7 +234,7 @@ fn transcript(
     say(&list(review));
     loop {
         let level = review.danger().level;
-        let word = if needs_word(level) { WORD } else { "y" };
+        let word = if level >= Level::High { WORD } else { "y" };
         say(&format!(
             "Type {word} to allow this, a number to switch a permission, list, or cancel: "
         ));
@@ -242,8 +274,11 @@ mod tests {
     use crate::review::Row;
 
     /// `read *` is on (medium) and `exec git` is off (high once switched on).
-    fn review() -> Review {
-        let source = "// allow: read *\n// optional: exec git\n";
+    const GIT: &str = "// allow: read *\n// optional: exec git\n";
+    /// Critical.
+    const ANY: &str = "// allow: write *\n";
+
+    fn review(source: &str) -> Review {
         Review {
             rows: Declaration::from_source(source)
                 .unwrap()
@@ -276,29 +311,37 @@ mod tests {
     }
 
     #[test]
-    fn high_danger_needs_the_whole_word() {
-        for (keys, expected) in [
-            ("y", Step::Done(Answer::Run)),
-            ("Y", Step::Stay),
-            ("\n", Step::Stay),
-            ("v ", Step::Rerated),
-            ("v y", Step::Stay),
-            ("v run", Step::Stay),
-            ("v run\n", Step::Done(Answer::Run)),
-            ("v rum<n\n", Step::Done(Answer::Run)),
-            ("v Run\n", Step::Stay),
-            ("v ru^n\n", Step::Stay),
-            ("v run  y", Step::Stay),
-            ("v  y", Step::Done(Answer::Run)),
+    fn running_takes_a_choice_and_critical_danger_a_word() {
+        for (source, keys, expected) in [
+            // The focus starts on "Don’t run". Only low and medium danger have a short cut.
+            (GIT, "\n", Step::Done(Answer::Cancel)),
+            (GIT, "v\n", Step::Done(Answer::Run)),
+            (GIT, "vvv\n", Step::Done(Answer::Run)),
+            (GIT, "v^\n", Step::Done(Answer::Cancel)),
+            (GIT, "y", Step::Done(Answer::Run)),
+            (GIT, "Y", Step::Stay),
+            (GIT, " ", Step::Stay),
+            (GIT, "^\n", Step::Stay),
+            (GIT, "^ ", Step::Rerated),
+            (GIT, "^ y", Step::Stay),
+            (GIT, "^ run\n", Step::Stay),
+            (GIT, "^ v\n", Step::Done(Answer::Cancel)),
+            (GIT, "^ vv\n", Step::Done(Answer::Run)),
+            (GIT, "^  y", Step::Done(Answer::Run)),
+            (ANY, "y", Step::Stay),
+            (ANY, "\n", Step::Stay),
+            (ANY, "vvv\n", Step::Stay),
+            (ANY, "run", Step::Stay),
+            (ANY, "run\n", Step::Done(Answer::Run)),
+            (ANY, "rum<n\n", Step::Done(Answer::Run)),
+            (ANY, "Run\n", Step::Stay),
+            (ANY, "ru^n\n", Step::Stay),
+            // Without the critical permission, the answers are back.
+            (ANY, " vv\n", Step::Done(Answer::Run)),
         ] {
-            let mut review = review();
-            let mut prompt = Prompt {
-                review: &mut review,
-                focus: 0,
-                typed: String::new(),
-                wrong: false,
-            };
-            assert_eq!(press(&mut prompt, keys), expected, "{keys:?}");
+            let mut review = review(source);
+            let mut prompt = Prompt::new(&mut review);
+            assert_eq!(press(&mut prompt, keys), expected, "{source} {keys:?}");
         }
     }
 
@@ -311,7 +354,7 @@ mod tests {
             ("9\nlist\n\n", Answer::Cancel, false),
             ("run\n", Answer::Cancel, false),
         ] {
-            let mut review = review();
+            let mut review = review(GIT);
             let mut said = String::new();
             let answer = transcript(
                 Theme::PLAIN,

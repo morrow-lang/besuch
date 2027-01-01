@@ -14,6 +14,10 @@ This was the proposal for the prompt that `src/view.rs` and `src/prompt.rs` now 
 - The kit has more blocks than proposed, and a script can ask questions and draw live screens. The script hands over text, and Besuch does the drawing: it filters every frame, cuts it to the terminal and replaces the one before. A script still cannot move the cursor, use the alternate screen or draw over earlier output.
 - Claude Code, Codex and pi show their own question for an agent. Claude Code cuts long text at the end, so `question` in `src/view.rs` puts the rating and the meaning of a yes first and the worst permission on top. Critical access needs a typed word, so only Codex offers it. In pi, `No` is selected first.
 - A `Time` line below the worst case shows how long earlier runs took.
+- `It can’t` below the worst case says what stays out of reach. It is missing when Besuch cannot promise that: at high and critical danger.
+- Below the rating stand two answers, `Don’t run` and `Run`. Up and Down move from the permissions to the answers, and Enter chooses. The focus starts on `Don’t run`. Only critical danger still needs the word `run`. `y` stays a short cut at low and medium danger.
+- The action of a permission has the color of its own danger, and is gray while it is off.
+- A prompt taller than the terminal gets one line per permission, then fewer empty lines, and at last shows only some permissions with a line that says so. The plain transcript is for the terminals where even that does not fit. It still asks for `run` at high danger.
 
  The examples use fictional revisions, files and ratings. The host supplies the actual rating and enforces all existing authorization checks. The examples assume any separate prerequisite for running Git has been met. [Help](mockups/help.ans) shows the requested command surface. Generate the complete options list from the shipping parser, including any retained prototype flags.
 

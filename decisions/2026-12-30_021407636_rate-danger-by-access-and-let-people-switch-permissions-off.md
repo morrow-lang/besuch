@@ -11,7 +11,7 @@ Show a danger rating before a script runs, and let the person switch each permis
 
 - There are five levels: harmless, low, medium, high and critical. The worst permission that is switched on decides. The rating changes at once when someone flips a switch.
 - Only access counts. The author's explanations and the script's code never change the rating, and Besuch makes no claim about what the script intends.
-- A harmless script runs without a question. High and critical danger need the word `run` instead of one key.
+- A harmless script runs without a question. High and critical danger need the word `run` instead of one key. Since 2027-01-01, only critical danger does. See "Choose run from two answers and say what a script cannot do".
 - A blocked call returns the function's ordinary failure, such as `Err` or `None`. A call outside everything the script declared stops the script.
 - Optional permissions of a GitHub script start switched off. Those of a local script start switched on.
 

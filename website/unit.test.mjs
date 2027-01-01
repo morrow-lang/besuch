@@ -20,7 +20,10 @@ test("the demo has a recording for every combination of switches", () => {
       const on = script.rows.map((_, i) => Boolean(n & (1 << i)));
       const state = recorded(script, on);
       assert.ok(state.level && state.reason && state.worst && state.output.length, script.name + on);
-      assert.equal(prompt(script, on, 0).includes("</span> run</span>"), !needsWord(state));
+      const shown = prompt(script, on, 0);
+      assert.equal(shown.includes("data-answer"), !needsWord(state));
+      assert.equal(shown.includes("</span> run</span>"), state.filled < 4);
+      assert.equal(Boolean(state.cannot), state.filled < 4, script.name + on);
     }
   }
 });

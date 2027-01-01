@@ -74,8 +74,9 @@ function record(name, title, files) {
     const verdict = text.match(/^ {2}(■+)□* {2}(\w+) +(.+)\n {9}Worst case {3}(.+)$/m);
     if (!verdict) throw Error(`${file}: cannot read the rating\n${text}`);
     const [, meter, level, reason, worst] = verdict;
+    const cannot = text.match(/^ {9}It can’t {5}(.+)$/m)?.[1];
     states[on.map(Number).join("")] = {
-      filled: meter.length, level, reason, worst,
+      filled: meter.length, level, reason, worst, ...(cannot && { cannot }),
       output: spans(besuch(["run", "--accept", "critical", ...block, file, ...files], { CLICOLOR_FORCE: "1" })),
     };
   }

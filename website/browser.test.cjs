@@ -68,19 +68,23 @@ async function desktop(browser) {
     assert.ok(await page.locator(`a[href="${href}"]`).count(), href);
   await accessibility(page);
 
-  // Keyboard, as in the terminal: switch git on, which needs the typed word.
+  // Keyboard, as in the terminal: Enter alone runs nothing. Switch git on, then choose Run.
   await page.focus("#screen");
   assert.match(await screen(), /Low/);
+  await page.keyboard.press("Enter");
+  assert.match(await page.innerText(".out"), /Not run/);
+  await page.click("#again");
+  await page.keyboard.press("ArrowUp");
   await page.keyboard.press("Space");
   assert.match(await screen(), /High/);
   assert.equal(await page.locator(".door[aria-checked=true]").count(), 2);
   assert.match(await page.innerText("#say"), /Danger: High/);
   await page.keyboard.press("y");
   assert.equal(await page.locator(".out").count(), 0);
-  await page.keyboard.type("ruin");
   await page.keyboard.press("Enter");
   assert.equal(await page.locator(".out").count(), 0);
-  await page.keyboard.type("run");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   assert.match(await page.innerText(".out"), /Last changed by/);
   await accessibility(page);
@@ -97,7 +101,10 @@ async function desktop(browser) {
       if (await door.getAttribute("aria-checked") !== String(wanted === "1")) await door.click();
     }
     assert.ok((await screen()).includes(state.level), script.name + key);
-    if (state.filled > 3) {
+    if (state.filled > 4) {
+      await page.fill("#word", "ruin");
+      await page.press("#word", "Enter");
+      assert.equal(await page.locator(".out").count(), 0);
       await page.fill("#word", "run");
       await page.press("#word", "Enter");
     } else await page.click("#run");

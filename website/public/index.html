@@ -55,7 +55,7 @@
         <p class="hint">Click a door to open or close it.</p>
       </div>
       <div class="term">
-        <div class="screen" id="screen" tabindex="0" role="group" aria-label="Permission prompt. Use the arrow keys, Space and y." aria-describedby="verdict">{{prompt}}</div>
+        <div class="screen" id="screen" tabindex="0" role="group" aria-label="Permission prompt. Use the arrow keys, Space and Enter." aria-describedby="verdict">{{prompt}}</div>
         <div class="act">
           <button type="button" id="run" hidden>Run script</button>
           <form id="confirm" hidden><label for="word">Type <b>run</b> and press Enter</label><input id="word" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="16"><button>Run script</button></form>
@@ -76,8 +76,8 @@
       <li class="l1"><i aria-hidden="true"></i><h3>Harmless</h3><p>It prints text. Besuch runs it without a question.</p></li>
       <li class="l2"><i aria-hidden="true"></i><h3>Low</h3><p>It reads the files you name.</p></li>
       <li class="l3"><i aria-hidden="true"></i><h3>Medium</h3><p>It changes files in a project, or reads your keys.</p></li>
-      <li class="l4"><i aria-hidden="true"></i><h3>High</h3><p>It starts another program, such as git. You type <code>run</code> to allow it.</p></li>
-      <li class="l5"><i aria-hidden="true"></i><h3>Critical</h3><p>It could take over your account, for example through your shell settings.</p></li>
+      <li class="l4"><i aria-hidden="true"></i><h3>High</h3><p>It starts another program, such as git. Besuch can’t limit what that program does.</p></li>
+      <li class="l5"><i aria-hidden="true"></i><h3>Critical</h3><p>It could take over your account, for example through your shell settings. You type <code>run</code> to allow it.</p></li>
     </ol>
   </section>
 

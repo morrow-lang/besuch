@@ -1,4 +1,4 @@
-import { doors, needsWord, prompt, recorded, start } from "./demo.js";
+import { doors, needsWord, places, prompt, recorded, start } from "./demo.js";
 
 const el = (id) => document.getElementById(id);
 const sent = new Set();
@@ -39,23 +39,23 @@ for (const button of document.querySelectorAll("[data-copy]")) {
 const scripts = await (await fetch("/demo.json")).json();
 let script = scripts[0];
 let { on, at } = start(script);
-let done = false;
+let done = "";
 
 function draw() {
   const state = recorded(script, on);
   el("screen").innerHTML = prompt(script, on, at, done);
   for (const door of el("doors").children) {
     door.setAttribute("aria-checked", on[door.dataset.row]);
-    door.disabled = done;
+    door.disabled = Boolean(done);
   }
-  el("run").hidden = done || needsWord(state);
-  el("confirm").hidden = done || !needsWord(state);
+  el("run").hidden = Boolean(done) || needsWord(state);
+  el("confirm").hidden = Boolean(done) || !needsWord(state);
   el("again").hidden = !done;
 }
 function choose(name) {
   script = scripts.find((s) => s.name === name);
   ({ on, at } = start(script));
-  done = false;
+  done = "";
   el("word").value = "";
   el("doors").innerHTML = doors(script, on);
   for (const tab of document.querySelectorAll("[data-script]"))
@@ -72,8 +72,14 @@ function toggle(i) {
   el("say").textContent = `Danger: ${state.level}. ${state.reason}`;
   count("switch");
 }
+function cancel() {
+  done = "cancel";
+  draw();
+  el("say").textContent = "Not run.";
+  el("again").focus({ preventScroll: true });
+}
 function run() {
-  done = true;
+  done = "run";
   draw();
   el("say").textContent = "The script ran. Its output is below the question.";
   el("again").focus({ preventScroll: true });
@@ -85,16 +91,20 @@ el("doors").addEventListener("click", (event) => {
 });
 el("screen").addEventListener("click", (event) => {
   const row = event.target.closest(".row");
+  if (row?.dataset.answer) return row.dataset.answer === "1" ? run() : cancel();
   if (row) toggle(Number(row.dataset.row));
 });
 el("screen").addEventListener("keydown", (event) => {
   if (event.target !== el("screen") || event.ctrlKey || event.metaKey || event.altKey || done) return;
   const move = { ArrowUp: -1, ArrowDown: 1 }[event.key];
   if (move) {
-    at = Math.min(script.rows.length - 1, Math.max(0, at + move));
+    at = Math.min(places(script, on) - 1, Math.max(0, at + move));
     draw();
-  } else if (event.key === " ") toggle(at);
-  else if (event.key === "y" && !needsWord(recorded(script, on))) run();
+  } else if (event.key === " ") {
+    if (at < script.rows.length) toggle(at);
+  } else if (event.key === "Enter") {
+    if (at >= script.rows.length) at > script.rows.length ? run() : cancel();
+  } else if (event.key === "y" && recorded(script, on).filled < 4) run();
   else if (event.key === "r" && needsWord(recorded(script, on))) el("word").focus();
   else return;
   // "r" goes on into the field that just received the focus.

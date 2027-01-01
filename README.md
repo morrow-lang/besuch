@@ -50,7 +50,7 @@ sudo pacman -Syu nheer/besuch
 nix run github:morrow-lang/besuch
 ```
 
-You can also [download an archive](https://github.com/morrow-lang/besuch/releases/latest), unpack it and move `besuch` into a folder on your `PATH`.
+You can also [download an archive](https://github.com/morrow-lang/besuch/releases/latest), unpack it and move `besuch` and `besuch-window` into the same folder on your `PATH`.
 
 ## Run a script
 
@@ -77,6 +77,18 @@ The rating looks only at what the script could reach. It ignores what the author
 | Critical | Could take over your account, for example through shell settings | Type `run` |
 
 The question fits into a low terminal too: each permission then takes one line. Set `BESUCH_PLAIN=1` for a version in plain sentences that works with a screen reader.
+
+### Ask in a window
+
+Besuch can ask in a window instead of the terminal. Write this line into `~/.config/besuch/settings.toml`:
+
+```toml
+ask = "window"
+```
+
+<p align="center"><img src="assets/window.png" alt="A window asks: Run report.mr? Reading files and running git are both on. The danger is high, because git can start and Besuch cannot limit it. Below are the buttons Don’t run and Run." width="600"></p>
+
+The window follows the same rules. Critical danger still needs the word `run`. If no window can open, for example over SSH, Besuch asks in the terminal. `ask = "terminal"` is the default.
 
 ### How long it takes
 
@@ -145,7 +157,15 @@ agent-limit = "medium"
 
 It takes the levels from the table above. `harmless` is the strictest. The limit does not affect you.
 
-Your own terminal means one that you opened, not one inside the agent program. Besuch never shows its question where an agent could answer it.
+To let Besuch ask you in a window while the agent works, add this line:
+
+```toml
+agent-ask = "window"
+```
+
+When an agent wants to run a script above the limit, a window shows what it wants and which arguments it chose. Your yes counts until the code changes. The window closes when the agent gives up waiting. Leave this off if your agent can control the mouse or keyboard, because it could then answer for you.
+
+Your own terminal means one that you opened, not one inside the agent program. Besuch never asks in a terminal where an agent could answer.
 
 Besuch recognizes an agent by variables that the agent's program sets, such as `AI_AGENT`. The limit is no cage: an agent that can run any command can clear those variables, change the settings file or skip Besuch altogether.
 
@@ -176,6 +196,7 @@ Use `optional` for parts the script can work without. If someone switches a part
 | `exec <program>` | Starting one program |
 | `stdin` | Piped or typed input |
 | `clock` | The current time |
+| `window` | Opening a window |
 
 A program that the script starts gets `PATH` and the variables the script may read, and nothing else. Many programs look for your login in the home folder, so they also need `env HOME`:
 
@@ -227,6 +248,26 @@ while true {
 
 Run [`examples/gallery.mr`](examples/gallery.mr) to see every block and [`examples/browse.mr`](examples/browse.mr) for a file browser. [`examples/report.mr`](examples/report.mr) is a complete small tool. [`src/ui.mr`](src/ui.mr) explains every function.
 
+### Open a window
+
+The `window` module shows a board with cards. People sort them with the mouse, or with the arrow keys and numbers. Your script gets every move and decides what it means.
+
+<p align="center"><img src="assets/board.png" alt="A window with four columns: Inbox, Reply, Waiting and Done. Cards with invented emails lie in them, and one is open at the side." width="860"></p>
+
+```morrow
+// allow: window because it shows the board
+
+let mut board = window.Board(title: "Email triage", columns: columns)
+while let Some(event) = window.show(board) {
+    board = match event {
+        window.Event::Moved(card, column, position) => window.place(board, card, column, position),
+        ...
+    }
+}
+```
+
+`show` returns `None` once the window is closed. Run [`examples/board.mr`](examples/board.mr) to try it. [`src/window.mr`](src/window.mr) explains every part. A board is the only kind of window so far.
+
 ## Turn a script into an app
 
 ```sh
@@ -245,7 +286,9 @@ The app is one file of about 1 MB on Linux. It has the permissions listed in the
 - Besuch cannot tell how long a script takes before its first run, because that depends on your files and on the programs it starts.
 - Running a script from GitHub needs a connection each time. GitHub allows 60 lookups an hour without an account.
 - The connection to GitHub uses TLS without post-quantum key exchange for now.
-- There is no Windows version yet.
+- Windows on the screen need `besuch-window` beside `besuch`. On Linux, that program needs glibc 2.35 or newer and X11 or Wayland.
+- `besuch build` cannot make an app from a script that opens a window yet.
+- There is no version for Microsoft Windows yet.
 
 ## Development
 

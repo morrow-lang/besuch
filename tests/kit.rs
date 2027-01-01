@@ -13,7 +13,7 @@ fn the_script_kit_passes_its_own_tests() {
     };
     let (program, _) = compile_with_sources(&sources, "ui", &options).unwrap();
     let report = run_tests(&program, Limits::default());
-    assert_eq!(report.results.len(), 7);
+    assert_eq!(report.results.len(), 9);
     for case in &report.results {
         assert!(case.passed, "{}: {:?}", case.name, case.trap);
     }

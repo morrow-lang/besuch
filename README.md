@@ -190,11 +190,11 @@ A program that the script starts gets `PATH` and the variables the script may re
 
 The `ui` module has the parts of a good command line tool. They fit the terminal's width and colors, and turn into plain text in a pipe.
 
-<p align="center"><img src="assets/kit.png" alt="Blocks of the ui module: a table with sparklines, a bar chart, a list of steps, two panels side by side with a file tree and a list, and a colored diff." width="860"></p>
+<p align="center"><img src="assets/kit.png" alt="Blocks of the ui module: a framed table with colored labels, a table with sparklines, a bar chart, a list of steps, two panels side by side with a file tree and a list, and a colored diff." width="860"></p>
 
 | Kind | Functions |
 | --- | --- |
-| Text blocks | `heading` `paragraph` `bullets` `facts` `table` `tree` `steps` `chart` `sparkline` `bar` `changes` `notice` `overview` |
+| Text blocks | `heading` `paragraph` `bullets` `facts` `table` `grid` `tree` `steps` `chart` `sparkline` `bar` `changes` `notice` `overview` |
 | Layout | `panel` `beside` `measure` `fit` |
 | Text styles | `strong` `quiet` `accent` `paint` `badge` |
 | Questions | `choose` `choose_many` `confirm` `ask` |

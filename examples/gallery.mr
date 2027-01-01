@@ -29,6 +29,17 @@ pub fn main() {
     )
     sys.println(ui.heading("Gallery", "the ui module"))
     show("table, sparkline", files)
+    show(
+        "grid, badge",
+        ui.grid(
+            [ui.Column(title: "Package"), ui.Column(title: "State"), ui.Column(title: "Open", align: ui.Align::Right), ui.Column(title: "Note")],
+            [
+                ["besuch", ui.badge(ui.Tone::Success, "Ready"), "3", "📦 Released today"],
+                ["morrow", ui.badge(ui.Tone::Note, "Slow"), "12", "Long text continues below itself and stays inside its column"],
+                ["website", ui.badge(ui.Tone::Error, "Failed"), "1", ui.quiet("see the log")],
+            ],
+        ),
+    )
     show("chart", sizes)
     show("facts", ui.facts([ui.Pair(key: "Total", value: "300 lines"), ui.Pair(key: "Largest", value: "src/main.mr")]))
     show(

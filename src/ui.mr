@@ -184,34 +184,131 @@ pub fn facts(items: List<Pair>) -> String {
     items.map(|item| "  " + bold(item.key) + repeat(" ", wide - measure(item.key) + 2) + item.value).join("\n")
 }
 
-/// Rows below column titles. Shows each row as labelled values when the terminal is too narrow.
-pub fn table(columns: List<Column>, rows: List<List<String>>) -> String {
+/// The width of each column, so that all of them fit into `space` columns. The widest ones
+/// shrink first. Empty if even narrow columns do not fit.
+fn column_widths(columns: List<Column>, rows: List<List<String>>, space: Int) -> List<Int> {
     let mut widths: List<Int> = []
-    let mut total = 2
     for i, column in columns {
-        let cells = rows.map(|row| row.get(i).unwrap_or(""))
-        let mut wide = longest(cells)
-        if measure(column.title) > wide {
-            wide = measure(column.title)
-        }
-        widths.push(wide)
-        total += wide + 2
+        widths.push(longest(rows.map(|row| row.get(i).unwrap_or(""))).max(measure(column.title)))
     }
-    if total > width() + 1 {
-        return rows.map(
-            |row| {
-                let mut items: List<Pair> = []
-                for i, column in columns {
-                    items.push(Pair(key: column.title, value: row.get(i).unwrap_or("")))
-                }
-                facts(items)
-            },
-        ).join("\n\n")
+    let mut over = widths.fold(0, |sum, wide| sum + wide) - space
+    while over > 0 {
+        let mut widest = 0
+        for i, wide in widths {
+            if wide > widths[widest] {
+                widest = i
+            }
+        }
+        let size = widths[widest]
+        let mut next = 12
+        for wide in widths {
+            if wide < size {
+                next = next.max(wide)
+            }
+        }
+        if size <= 12 {
+            return []
+        }
+        let smaller = (size - over).max(next.min(size - 1))
+        over -= size - smaller
+        widths[widest] = smaller
+    }
+    widths
+}
+
+/// A cell as lines that are at most `size` wide. Only text without colors can continue on the
+/// next line, because a color would spread into the cells beside it.
+fn cell_lines(text: String, size: Int) -> List<String> {
+    if measure(text) <= size && !text.contains("\n") {
+        [text]
+    } else if text.contains("\u{1b}") {
+        [fit(text, size)]
+    } else {
+        wrap(text, size).map(|line| if measure(line) > size { fit(line, size) } else { line })
+    }
+}
+
+/// The lines of one row. Each line has a text for every column.
+fn row_lines(widths: List<Int>, row: List<String>) -> List<List<String>> {
+    let mut cells: List<List<String>> = []
+    let mut height = 1
+    for i, size in widths {
+        let lines = cell_lines(row.get(i).unwrap_or(""), size)
+        height = height.max(lines.len())
+        cells.push(lines)
+    }
+    let mut out: List<List<String>> = []
+    for at in 0..height {
+        out.push(cells.map(|lines| lines.get(at).unwrap_or("")))
+    }
+    out
+}
+
+/// Each row as labelled values, for terminals that are too narrow for columns.
+fn records(columns: List<Column>, rows: List<List<String>>) -> String {
+    rows.map(
+        |row| {
+            let mut items: List<Pair> = []
+            for i, column in columns {
+                items.push(Pair(key: column.title, value: row.get(i).unwrap_or("")))
+            }
+            facts(items)
+        },
+    ).join("\n\n")
+}
+
+/// Aligned columns. Long text continues below itself. In a very narrow terminal, every row
+/// becomes a group of labelled values. `grid` adds a frame.
+pub fn table(columns: List<Column>, rows: List<List<String>>) -> String {
+    let widths = column_widths(columns, rows, width() - 2 * columns.len() - 1)
+    if widths.is_empty() {
+        return records(columns, rows)
     }
     let mut lines = [table_line(columns, widths, columns.map(|column| column.title), true)]
     for row in rows {
-        lines.push(table_line(columns, widths, row, false))
+        for cells in row_lines(widths, row) {
+            lines.push(table_line(columns, widths, cells, false))
+        }
     }
+    lines.join("\n")
+}
+
+fn grid_rule(widths: List<Int>, left: String, middle: String, right: String) -> String {
+    "  " + detail(left + widths.map(|size| repeat("─", size + 2)).join(middle) + right)
+}
+
+fn grid_line(columns: List<Column>, widths: List<Int>, cells: List<String>) -> String {
+    let side = detail("│")
+    let mut out = "  " + side
+    for i, column in columns {
+        let cell = cells.get(i).unwrap_or("")
+        let space = repeat(" ", widths[i] - measure(cell))
+        let filled = match column.align {
+            Align::Left => cell + space,
+            Align::Right => space + cell,
+        }
+        out = out + " " + filled + " " + side
+    }
+    out
+}
+
+/// A table with a frame and lines between the columns.
+pub fn grid(columns: List<Column>, rows: List<List<String>>) -> String {
+    let widths = column_widths(columns, rows, width() - 3 * columns.len() - 4)
+    if widths.is_empty() {
+        return records(columns, rows)
+    }
+    let mut lines = [
+        grid_rule(widths, "╭", "┬", "╮"),
+        grid_line(columns, widths, columns.map(|column| bold(column.title))),
+        grid_rule(widths, "├", "┼", "┤"),
+    ]
+    for row in rows {
+        for cells in row_lines(widths, row) {
+            lines.push(grid_line(columns, widths, cells))
+        }
+    }
+    lines.push(grid_rule(widths, "╰", "┴", "╯"))
     lines.join("\n")
 }
 
@@ -531,6 +628,28 @@ test "narrow terminals get labelled values" {
     mock measure = |text| text.char_len()
     let out = table([Column(title: "File"), Column(title: "Lines")], [["a.md", "84"]])
     assert(out.contains("File") && out.contains("\n"))
+}
+
+test "long cells continue below themselves, and colored ones are cut" {
+    mock width = || 40
+    mock measure = |text| text.char_len()
+    mock fit = |text, columns| "cut"
+    let columns = [Column(title: "Name"), Column(title: "Note")]
+    let out = table(columns, [["besuch", "a note that is much too long for one line"], ["hub", "\u{1b}[31ma note that is much too long for it\u{1b}[0m"]])
+    let lines = out.split("\n")
+    assert(lines.all(|line| line.char_len() <= 40))
+    assert(lines[1].starts_with("  besuch  a note that") && lines[2].starts_with("          "))
+    assert(lines[lines.len() - 1].contains("cut"))
+}
+
+test "a grid is a rectangle" {
+    mock width = || 40
+    mock measure = |text| text.replace("\u{1b}[90m", "").replace("\u{1b}[1m", "").replace("\u{1b}[0m", "").char_len()
+    mock fit = |text, columns| text
+    let columns = [Column(title: "Name"), Column(title: "Open", align: Align::Right)]
+    let out = grid(columns, [["besuch with a name that takes two lines", "3"], ["hub"]])
+    let sizes = out.split("\n").map(|line| measure(line))
+    assert(sizes.len() > 6 && sizes.all(|size| size == sizes[0] && size <= 40))
 }
 
 test "a badge has room around its label" {

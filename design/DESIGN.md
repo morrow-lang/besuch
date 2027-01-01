@@ -11,6 +11,7 @@ This was the proposal for the prompt that `src/view.rs` and `src/prompt.rs` now 
 - Seeing the time and reading your input rate harmless.
 - An update says that the script changed, without the earlier revision.
 - Several uses of one permission show the first location and a count.
+- Cells of `table` that are too long continue on the next line, and `grid` draws the same table with a frame. Only a terminal too narrow for that gets labelled values. A cell with colors is cut instead, because a color would spread into the cells beside it.
 - The kit has more blocks than proposed, and a script can ask questions and draw live screens. The script hands over text, and Besuch does the drawing: it filters every frame, cuts it to the terminal and replaces the one before. A script still cannot move the cursor, use the alternate screen or draw over earlier output.
 - Claude Code, Codex and pi show their own question for an agent. Claude Code cuts long text at the end, so `question` in `src/view.rs` puts the rating and the meaning of a yes first and the worst permission on top. Critical access needs a typed word, so only Codex offers it. In pi, `No` is selected first.
 - A `Time` line below the worst case shows how long earlier runs took.

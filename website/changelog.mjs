@@ -2,6 +2,19 @@
 // both come from this list. Text may use `code` and [links](https://...).
 export default [
   {
+    version: "0.6.0",
+    date: "2027-01-01",
+    title: "See what a script can’t do",
+    new: [
+      "Besuch now also says what a script can’t do, such as go online, run programs or change files. The line is missing when a script starts other programs, because Besuch cannot limit those.",
+      "Choose Run or Don’t run with the arrow keys. Besuch starts on Don’t run. Only critical danger still asks you to type `run`.",
+      "The color of each permission shows how dangerous it is on its own. Permissions that are off are gray.",
+    ],
+    fixed: [
+      "In a low terminal, Besuch showed the question as plain text that was hard to read. It now uses one line per permission instead.",
+    ],
+  },
+  {
     version: "0.5.0",
     date: "2027-01-01",
     title: "Scripts for programs with a login",

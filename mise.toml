@@ -4,14 +4,14 @@ dagger = "0.21.9"
 [tasks.check]
 description = "Check formatting, lints, tests and decision records"
 run = [
-  "cargo fmt --check",
-  "cargo clippy --all-targets -- -D warnings",
-  "cargo test",
+  "cargo fmt --all --check",
+  "cargo clippy --workspace --all-targets -- -D warnings",
+  "cargo test --workspace",
   "vrdx validate",
 ]
 
 [tasks.dist]
-description = "Build the release command into dist/, with the app runner inside it"
+description = "Build the release programs into dist/"
 run = "scripts/build.sh"
 
 [tasks.ci]
@@ -20,7 +20,7 @@ run = "dagger call ci"
 
 [tasks.licenses]
 description = "Update the bundled licenses after changing dependencies"
-run = "mise x github:EmbarkStudios/cargo-about@0.9.2 -- cargo-about generate --locked --fail about.hbs -o THIRD_PARTY_LICENSES.txt"
+run = "mise x github:EmbarkStudios/cargo-about@0.9.2 -- cargo-about generate --workspace --locked --fail about.hbs -o THIRD_PARTY_LICENSES.txt"
 
 [tasks.site]
 description = "Build and test the website"

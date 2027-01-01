@@ -20,4 +20,4 @@ Install from both package sources after a release and run `besuch --version`.
 
 ## What the archives contain
 
-Each archive has the command, the licenses, the README and the examples. The Linux builds are static. The app runner is built first and embedded in the command, so `besuch build` works without other files.
+Each archive has the command, the program for its windows, the licenses, the README and the examples. On Linux, the command is static. `besuch-window` uses the system's glibc, because it loads the display libraries. Packages must put both programs into the same folder. The app runner is built first and embedded in the command, so `besuch build` works without other files.

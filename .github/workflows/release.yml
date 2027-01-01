@@ -59,6 +59,11 @@ jobs:
         run: |
           docker run --rm --network none -v "$PWD/dist/besuch:/besuch:ro" -v "$PWD/examples:/examples:ro" \
             debian:10-slim /besuch show /examples/report.mr
+      - name: Start the window program on the oldest supported glibc
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm --network none -v "$PWD/dist/besuch-window:/besuch-window:ro" \
+            ubuntu:22.04 /besuch-window ask </dev/null
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: besuch-${{ matrix.target }}

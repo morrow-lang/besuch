@@ -23,7 +23,7 @@ Niklas agreed on 2027-01-01.
 
 ## Why
 
-Started programs only got `PATH`. In a test on 2027-01-01, `gh`, `gwscli`, `repot` and `wacli` did not find their login or refused to start, so no script could use them.
+Started programs only got `PATH`. In a test on 2027-01-01, `gh`, `gwscli` and `repot` did not find their login or refused to start, so no script could use them.
 
 A script could already read an allowed variable and pass its value to a program as an argument. Passing on the same variables gives it no new power. Starting a program already rates high, because that program can find the home folder without `HOME` too.
 

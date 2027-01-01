@@ -77,6 +77,7 @@ pub enum SysFn {
     Exec,
     NowMs,
     Allowed,
+    Agent,
     Status,
     Width,
     Measure,
@@ -90,7 +91,7 @@ pub enum SysFn {
     Ask,
 }
 
-const SYS_FNS: [(&str, SysFn, Option<Kind>); 31] = [
+const SYS_FNS: [(&str, SysFn, Option<Kind>); 32] = [
     ("sys.args", SysFn::Args, None),
     ("sys.print", SysFn::Print, None),
     ("sys.println", SysFn::Println, None),
@@ -111,6 +112,7 @@ const SYS_FNS: [(&str, SysFn, Option<Kind>); 31] = [
     ("sys.exec", SysFn::Exec, Some(Kind::Exec)),
     ("sys.now_ms", SysFn::NowMs, Some(Kind::Clock)),
     ("besuch.allowed", SysFn::Allowed, None),
+    ("besuch.agent", SysFn::Agent, None),
     ("ui.status", SysFn::Status, None),
     ("ui.width", SysFn::Width, None),
     ("ui.measure", SysFn::Measure, None),
@@ -533,6 +535,7 @@ impl SysHost {
                 self.exit_code = Some(int_arg(args, 0, name)?);
                 Err(HostError::new("exit").into())
             }
+            SysFn::Agent => Ok(HostValue::Bool(crate::agent::marker().is_some())),
             SysFn::Allowed => {
                 let text = str_arg(args, 0, name)?;
                 let rule = Rule::parse(text)

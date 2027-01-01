@@ -205,6 +205,8 @@ if let Some(at) = ui.choose("Which branch?", branches) {
 }
 ```
 
+Some coding agents run commands in a terminal of their own and could answer a question there. If only a person should decide, stop when `besuch.agent()` is true.
+
 Questions and keys need `// allow: stdin`. Besuch draws the questions itself and gives the script only the answer. They go to standard error, so the script's output can still go into a pipe. When nobody is there to answer, a question returns `None`.
 
 A live screen draws a frame, waits for a key and draws the next frame:

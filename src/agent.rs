@@ -40,12 +40,17 @@ pub struct Agent {
     pub limit: Level,
 }
 
+/// The variable that shows a coding agent started this process, if any.
+pub fn marker() -> Option<&'static str> {
+    let is_set = |name: &&str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    MARKERS.into_iter().find(is_set)
+}
+
 impl Agent {
     /// The agent that started this process, if any. Settings that cannot be read are an error,
     /// because guessing could allow more than the person wants.
     pub fn here() -> Result<Option<Self>, String> {
-        let is_set = |name: &&str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
-        let Some(marker) = MARKERS.into_iter().find(is_set) else {
+        let Some(marker) = marker() else {
             return Ok(None);
         };
         let limit = agent_limit()?;

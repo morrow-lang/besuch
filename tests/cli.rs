@@ -248,6 +248,17 @@ fn programs_get_only_the_variables_the_script_may_read() {
 }
 
 #[test]
+fn scripts_can_tell_that_an_agent_started_them() {
+    let folder = Folder::new("agent-started");
+    folder.write(
+        "a.mr",
+        "import besuch\npub fn main() -> Bool { besuch.agent() }\n",
+    );
+    assert_eq!(folder.run(&["a.mr"]).1, "false\n");
+    assert_eq!(folder.agent(&["run", "a.mr"]).1, "true\n");
+}
+
+#[test]
 fn built_apps_run_alone_with_fixed_permissions() {
     assert!(Path::new(RUNNER).is_file());
     let folder = Folder::new("build");

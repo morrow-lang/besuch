@@ -6,3 +6,8 @@
 /// Whether the person running the script switched on `rule`, written as in the script's
 /// header, such as `exec git`. Use it to skip work that an optional permission would need.
 pub extern fn allowed(rule: String) -> Bool
+
+/// Whether a coding agent started the script. An agent can answer the questions of `ui`, so
+/// check this before one that only a person should decide. An agent that hides itself is not
+/// noticed.
+pub extern fn agent() -> Bool

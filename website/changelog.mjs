@@ -2,6 +2,17 @@
 // both come from this list. Text may use `code` and [links](https://...).
 export default [
   {
+    version: "0.7.0",
+    date: "2027-01-01",
+    title: "Ask in a window",
+    new: [
+      "Besuch can ask its question in a window. Add `ask = \"window\"` to `~/.config/besuch/settings.toml`. Over SSH, it still asks in the terminal.",
+      "With `agent-ask = \"window\"`, Besuch also asks you in a window when a coding agent wants more than its limit. The window shows that an agent asks, and with which arguments. Leave this off if an agent can control your mouse and keyboard.",
+      "Scripts can open a window of their own: a board with columns and cards that you move with the mouse or the keyboard. Such a script needs `// allow: window`. The [README](https://github.com/morrow-lang/besuch#open-a-window) has an example.",
+      "`ui.grid` draws a table with a frame, and long cells now wrap in every table.",
+    ],
+  },
+  {
     version: "0.6.0",
     date: "2027-01-01",
     title: "See what a script can’t do",
